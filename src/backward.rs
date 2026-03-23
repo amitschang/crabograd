@@ -3,22 +3,24 @@ use std::collections::HashSet;
 use ndarray::ArrayD;
 use num_traits::Float;
 
+use crate::error::GradientError;
 use crate::ops::Op;
 use crate::value::Value;
 
 impl<T: Float + Send + Sync> Value<T> {
     /// Run reverse-mode automatic differentiation from this (scalar) value.
     ///
-    /// Panics if `self` is not a scalar (0-d array). Call `.sum()` first to
-    /// reduce array-valued results to a scalar loss.
-    pub fn backward(&self) {
+    /// Returns `Err` if `self` is not a scalar (0-d array). Call `.sum()`,
+    /// `.mean()`, etc. first to reduce array-valued results.
+    pub fn backward(&self) -> Result<(), GradientError> {
         // Seed: d(self)/d(self) = 1
         {
             let mut root = self.lock_inner();
-            assert!(
-                root.data.ndim() == 0,
-                "backward() requires a scalar root; call .sum() first"
-            );
+            if root.data.ndim() != 0 {
+                return Err(GradientError::new(
+                    "backward() requires a scalar root; call .sum() or .mean() first",
+                ));
+            }
             root.grad = Some(ArrayD::from_elem(root.data.raw_dim(), T::one()));
         }
 
@@ -170,6 +172,8 @@ impl<T: Float + Send + Sync> Value<T> {
                 }
             }
         }
+
+        Ok(())
     }
 }
 

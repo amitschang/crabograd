@@ -1,8 +1,10 @@
 mod backward;
+mod error;
 mod inner;
 mod ops;
 mod value;
 
+pub use error::GradientError;
 pub use value::{Gradients, Value};
 
 #[cfg(test)]
@@ -14,146 +16,160 @@ mod tests {
     // --- Scalar tests ---
 
     #[test]
-    fn test_scalar_add() {
+    fn test_scalar_add() -> Result<(), GradientError> {
         let a = Value::scalar(3.0_f64);
         let b = Value::scalar(4.0_f64);
         let c = &a + &b;
-        let (da, db) = c.gradients((&a, &b));
+        let (da, db) = c.gradients((&a, &b))?;
         assert_eq!(da.unwrap().as_slice().unwrap(), &[1.0]);
         assert_eq!(db.unwrap().as_slice().unwrap(), &[1.0]);
+        Ok(())
     }
 
     #[test]
-    fn test_scalar_mul() {
+    fn test_scalar_mul() -> Result<(), GradientError> {
         let a = Value::scalar(3.0_f64);
         let b = Value::scalar(4.0_f64);
         let c = &a * &b;
-        let (da, db) = c.gradients((&a, &b));
+        let (da, db) = c.gradients((&a, &b))?;
         assert_eq!(da.unwrap().as_slice().unwrap(), &[4.0]);
         assert_eq!(db.unwrap().as_slice().unwrap(), &[3.0]);
+        Ok(())
     }
 
     #[test]
-    fn test_x_squared() {
+    fn test_x_squared() -> Result<(), GradientError> {
         let x = Value::scalar(5.0_f64);
         let y = x.pow(2.0);
-        y.backward();
+        y.backward()?;
         assert!((x.grad().unwrap().first().copied().unwrap() - 10.0).abs() < 1e-10);
+        Ok(())
     }
 
     #[test]
-    fn test_chain_rule() {
+    fn test_chain_rule() -> Result<(), GradientError> {
         let x = Value::scalar(2.0_f64);
         let y = x.pow(2.0).exp();
-        y.backward();
+        y.backward()?;
         let expected = 2.0 * 2.0 * (4.0_f64).exp();
         let got = x.grad().unwrap().first().copied().unwrap();
         assert!(
             (got - expected).abs() < 1e-8,
             "expected {expected}, got {got}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_sigmoid() {
+    fn test_sigmoid() -> Result<(), GradientError> {
         let x = Value::scalar(0.0_f64);
         let y = x.sigmoid();
-        y.backward();
+        y.backward()?;
         let data = y.data().first().copied().unwrap();
         let grad = x.grad().unwrap().first().copied().unwrap();
         assert!((data - 0.5).abs() < 1e-10);
         assert!((grad - 0.25).abs() < 1e-10);
+        Ok(())
     }
 
     #[test]
-    fn test_relu() {
+    fn test_relu() -> Result<(), GradientError> {
         let x = Value::scalar(3.0_f64);
         let y = x.relu();
-        y.backward();
+        y.backward()?;
         assert_eq!(x.grad().unwrap().first().copied().unwrap(), 1.0);
 
         let x2 = Value::scalar(-2.0_f64);
         let y2 = x2.relu();
-        y2.backward();
+        y2.backward()?;
         assert_eq!(x2.grad().unwrap().first().copied().unwrap(), 0.0);
+        Ok(())
     }
 
     #[test]
-    fn test_sub_div() {
+    fn test_sub_div() -> Result<(), GradientError> {
         let a = Value::scalar(6.0_f64);
         let b = Value::scalar(3.0_f64);
         let c = (&a - &b) / &b;
-        c.backward();
+        c.backward()?;
         let ga = a.grad().unwrap().first().copied().unwrap();
         let gb = b.grad().unwrap().first().copied().unwrap();
         assert!((ga - 1.0 / 3.0).abs() < 1e-10, "da = {ga}");
         assert!((gb - (-6.0 / 9.0)).abs() < 1e-10, "db = {gb}");
+        Ok(())
     }
 
     #[test]
-    fn test_log() {
+    fn test_log() -> Result<(), GradientError> {
         let x = Value::scalar(2.0_f64);
         let y = x.log();
-        y.backward();
+        y.backward()?;
         let grad = x.grad().unwrap().first().copied().unwrap();
         assert!((grad - 0.5).abs() < 1e-10);
+        Ok(())
     }
 
     #[test]
-    fn test_neg() {
+    fn test_neg() -> Result<(), GradientError> {
         let x = Value::scalar(3.0_f64);
         let y = -&x;
-        y.backward();
+        y.backward()?;
         assert_eq!(x.grad().unwrap().first().copied().unwrap(), -1.0);
+        Ok(())
     }
 
     #[test]
-    fn test_tanh() {
+    fn test_tanh() -> Result<(), GradientError> {
         let x = Value::scalar(0.0_f64);
         let y = x.tanh_val();
-        y.backward();
+        y.backward()?;
         let data = y.data().first().copied().unwrap();
         let grad = x.grad().unwrap().first().copied().unwrap();
         assert!(data.abs() < 1e-10);
         assert!((grad - 1.0).abs() < 1e-10);
+        Ok(())
     }
 
     #[test]
-    fn test_array_elementwise_mul() {
+    fn test_array_elementwise_mul() -> Result<(), GradientError> {
         let a = Value::from_array(array![2.0_f64, 3.0].into_dyn());
         let b = Value::from_array(array![4.0_f64, 5.0].into_dyn());
         let c = (&a * &b).sum();
-        c.backward();
+        c.backward()?;
         assert_eq!(a.grad().unwrap().as_slice().unwrap(), &[4.0, 5.0]);
         assert_eq!(b.grad().unwrap().as_slice().unwrap(), &[2.0, 3.0]);
+        Ok(())
     }
 
     #[test]
-    fn test_array_sum_grad() {
+    fn test_array_sum_grad() -> Result<(), GradientError> {
         let x = Value::from_array(array![1.0_f64, 2.0, 3.0].into_dyn());
         let y = x.sum();
-        y.backward();
+        y.backward()?;
         assert_eq!(x.grad().unwrap().as_slice().unwrap(), &[1.0, 1.0, 1.0]);
+        Ok(())
     }
 
     #[test]
-    fn test_gradients_single() {
+    fn test_gradients_single() -> Result<(), GradientError> {
         let x = Value::scalar(5.0_f64);
         let y = x.pow(2.0);
-        let dx = y.gradients(&x);
+        let dx = y.gradients(&x)?;
         assert!((dx.unwrap().first().copied().unwrap() - 10.0).abs() < 1e-10);
+        Ok(())
     }
 
     #[test]
-    fn test_gradients_pair() {
+    fn test_gradients_pair() -> Result<(), GradientError> {
         let a = Value::scalar(6.0_f64);
         let b = Value::scalar(3.0_f64);
         let c = (&a - &b) / &b;
-        let (da, db) = c.gradients((&a, &b));
+        let (da, db) = c.gradients((&a, &b))?;
         let da = *da.unwrap().first().unwrap();
         let db = db.unwrap().first().copied().unwrap();
         assert!((da - 1.0 / 3.0).abs() < 1e-10);
         assert!((db - (-6.0 / 9.0)).abs() < 1e-10);
+        Ok(())
     }
 
     fn numerical_grad_check<F>(f: F, x_val: f64, eps: f64, tol: f64)
@@ -162,7 +178,7 @@ mod tests {
     {
         let x = Value::scalar(x_val);
         let y = f(&x);
-        y.backward();
+        y.backward().expect("backward failed in numerical_grad_check");
         let analytic = x.grad().unwrap().first().copied().unwrap();
 
         let x_plus = Value::scalar(x_val + eps);
@@ -218,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn test_least_squares() {
+    fn test_least_squares() -> Result<(), GradientError> {
         // y = 2x + 1, fit w and b from data
         let xs = Value::from_array(array![1.0_f64, 2.0, 3.0, 4.0].into_dyn()).no_grad();
         let ys = Value::from_array(array![3.0_f64, 5.0, 7.0, 9.0].into_dyn()).no_grad();
@@ -232,7 +248,7 @@ mod tests {
         let diff = pred - &ys;
         let loss = diff.pow(2.0).sum() / 4.0;
 
-        let (dw, db) = loss.gradients((&w, &b));
+        let (dw, db) = loss.gradients((&w, &b))?;
         let dw = dw.unwrap().first().copied().unwrap();
         let db = db.unwrap().first().copied().unwrap();
 
@@ -246,46 +262,50 @@ mod tests {
         // data should have no gradient
         assert!(xs.grad().is_none());
         assert!(ys.grad().is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_mean() {
+    fn test_mean() -> Result<(), GradientError> {
         let x = Value::from_array(array![2.0_f64, 4.0, 6.0].into_dyn());
         let y = x.mean();
         assert!((y.data().first().copied().unwrap() - 4.0).abs() < 1e-10);
-        y.backward();
+        y.backward()?;
         // d/dx mean(x) = 1/3 for each element
         let g = x.grad().unwrap();
         let expected = 1.0 / 3.0;
         for &v in g.as_slice().unwrap() {
             assert!((v - expected).abs() < 1e-10);
         }
+        Ok(())
     }
 
     #[test]
-    fn test_min_val() {
+    fn test_min_val() -> Result<(), GradientError> {
         let x = Value::from_array(array![5.0_f64, 2.0, 8.0, 2.0].into_dyn());
         let y = x.min_val();
         assert!((y.data().first().copied().unwrap() - 2.0).abs() < 1e-10);
-        y.backward();
+        y.backward()?;
         // gradient distributed equally among the two min elements
         let g = x.grad().unwrap();
         assert_eq!(g.as_slice().unwrap(), &[0.0, 0.5, 0.0, 0.5]);
+        Ok(())
     }
 
     #[test]
-    fn test_max_val() {
+    fn test_max_val() -> Result<(), GradientError> {
         let x = Value::from_array(array![1.0_f64, 7.0, 3.0].into_dyn());
         let y = x.max_val();
         assert!((y.data().first().copied().unwrap() - 7.0).abs() < 1e-10);
-        y.backward();
+        y.backward()?;
         // gradient flows only to the max element
         let g = x.grad().unwrap();
         assert_eq!(g.as_slice().unwrap(), &[0.0, 1.0, 0.0]);
+        Ok(())
     }
 
     #[test]
-    fn test_mean_in_loss() {
+    fn test_mean_in_loss() -> Result<(), GradientError> {
         // Same least-squares but using .mean() instead of .sum()/4
         let xs = Value::from_array(array![1.0_f64, 2.0, 3.0, 4.0].into_dyn()).no_grad();
         let ys = Value::from_array(array![3.0_f64, 5.0, 7.0, 9.0].into_dyn()).no_grad();
@@ -296,11 +316,12 @@ mod tests {
         let diff = pred - &ys;
         let loss = diff.pow(2.0).mean();
 
-        let (dw, db) = loss.gradients((&w, &b));
+        let (dw, db) = loss.gradients((&w, &b))?;
         let dw = dw.unwrap().first().copied().unwrap();
         let db = db.unwrap().first().copied().unwrap();
 
         assert!((dw - (-35.0)).abs() < 1e-10, "dw = {dw}");
         assert!((db - (-12.0)).abs() < 1e-10, "db = {db}");
+        Ok(())
     }
 }

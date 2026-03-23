@@ -77,9 +77,9 @@ impl<T: Float + Send + Sync> Value<T> {
     /// `&[Value<T>]` / `Vec<Value<T>>` for arbitrary counts.
     ///
     /// Returns `Option<ArrayD<T>>` per parameter (matching the input shape).
-    pub fn gradients<G: Gradients<T>>(&self, wrt: G) -> G::Output {
-        self.backward();
-        wrt.collect_grads()
+    pub fn gradients<G: Gradients<T>>(&self, wrt: G) -> Result<G::Output, crate::error::GradientError> {
+        self.backward()?;
+        Ok(wrt.collect_grads())
     }
 }
 
