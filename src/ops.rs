@@ -42,19 +42,14 @@ impl<T: Float + Send + Sync + 'static> std::fmt::Debug for Op<T> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Value<T> + Value<T>
-// ---------------------------------------------------------------------------
-
 impl<T: Float + Send + Sync + 'static> Add for Value<T> {
     type Output = Value<T>;
 
     fn add(self, rhs: Value<T>) -> Value<T> {
-        let (l, r) = (self.lock_inner(), rhs.lock_inner());
-        let data = &l.data + &r.data;
-        let req_grad = l.requires_grad || r.requires_grad;
-        drop(l);
-        drop(r);
+        let (data, req_grad) = {
+            let (l, r) = (self.lock_inner(), rhs.lock_inner());
+            (&l.data + &r.data, l.requires_grad || r.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Add, req_grad))
     }
 }
@@ -63,11 +58,10 @@ impl<T: Float + Send + Sync + 'static> Sub for Value<T> {
     type Output = Value<T>;
 
     fn sub(self, rhs: Value<T>) -> Value<T> {
-        let (l, r) = (self.lock_inner(), rhs.lock_inner());
-        let data = &l.data - &r.data;
-        let req_grad = l.requires_grad || r.requires_grad;
-        drop(l);
-        drop(r);
+        let (data, req_grad) = {
+            let (l, r) = (self.lock_inner(), rhs.lock_inner());
+            (&l.data - &r.data, l.requires_grad || r.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Sub, req_grad))
     }
 }
@@ -76,11 +70,10 @@ impl<T: Float + Send + Sync + 'static> Mul for Value<T> {
     type Output = Value<T>;
 
     fn mul(self, rhs: Value<T>) -> Value<T> {
-        let (l, r) = (self.lock_inner(), rhs.lock_inner());
-        let data = &l.data * &r.data;
-        let req_grad = l.requires_grad || r.requires_grad;
-        drop(l);
-        drop(r);
+        let (data, req_grad) = {
+            let (l, r) = (self.lock_inner(), rhs.lock_inner());
+            (&l.data * &r.data, l.requires_grad || r.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Mul, req_grad))
     }
 }
@@ -89,11 +82,10 @@ impl<T: Float + Send + Sync + 'static> Div for Value<T> {
     type Output = Value<T>;
 
     fn div(self, rhs: Value<T>) -> Value<T> {
-        let (l, r) = (self.lock_inner(), rhs.lock_inner());
-        let data = &l.data / &r.data;
-        let req_grad = l.requires_grad || r.requires_grad;
-        drop(l);
-        drop(r);
+        let (data, req_grad) = {
+            let (l, r) = (self.lock_inner(), rhs.lock_inner());
+            (&l.data / &r.data, l.requires_grad || r.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Div, req_grad))
     }
 }
@@ -102,113 +94,107 @@ impl<T: Float + Send + Sync + 'static> Neg for Value<T> {
     type Output = Value<T>;
 
     fn neg(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let data = inner.data.mapv(|v| v.neg());
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            (inner.data.mapv(|v| v.neg()), inner.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Neg, req_grad))
     }
 }
 
-// ---------------------------------------------------------------------------
-// Scalar ↔ Value convenience ops: Value<T> op T and T op Value<T>
-// ---------------------------------------------------------------------------
-
 impl<T: Float + Send + Sync + 'static> Add<T> for Value<T> {
     type Output = Value<T>;
-    fn add(self, rhs: T) -> Value<T> {
-        self + Value::scalar(rhs)
-    }
+    fn add(self, rhs: T) -> Value<T> { self + Value::scalar(rhs) }
 }
 
 impl<T: Float + Send + Sync + 'static> Sub<T> for Value<T> {
     type Output = Value<T>;
-    fn sub(self, rhs: T) -> Value<T> {
-        self - Value::scalar(rhs)
-    }
+    fn sub(self, rhs: T) -> Value<T> { self - Value::scalar(rhs) }
 }
 
 impl<T: Float + Send + Sync + 'static> Mul<T> for Value<T> {
     type Output = Value<T>;
-    fn mul(self, rhs: T) -> Value<T> {
-        self * Value::scalar(rhs)
-    }
+    fn mul(self, rhs: T) -> Value<T> { self * Value::scalar(rhs) }
 }
 
 impl<T: Float + Send + Sync + 'static> Div<T> for Value<T> {
     type Output = Value<T>;
-    fn div(self, rhs: T) -> Value<T> {
-        self / Value::scalar(rhs)
-    }
+    fn div(self, rhs: T) -> Value<T> { self / Value::scalar(rhs) }
 }
-
-// ---------------------------------------------------------------------------
-// Math methods on Value<T>
-// ---------------------------------------------------------------------------
 
 impl<T: Float + Send + Sync + 'static> Value<T> {
     pub fn pow(self, exponent: T) -> Value<T> {
-        let inner = self.lock_inner();
-        let data = inner.data.mapv(|v| v.powf(exponent));
-        let req_grad = inner.requires_grad;
-        let exp_arr = ArrayD::from_elem(inner.data.raw_dim(), exponent);
-        drop(inner);
+        let (data, exp_arr, req_grad) = {
+            let inner = self.lock_inner();
+            (
+                inner.data.mapv(|v| v.powf(exponent)),
+                ArrayD::from_elem(inner.data.raw_dim(), exponent),
+                inner.requires_grad,
+            )
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Pow(exp_arr), req_grad))
     }
 
     pub fn exp(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let data = inner.data.mapv(Float::exp);
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            (inner.data.mapv(Float::exp), inner.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Exp, req_grad))
     }
 
     pub fn log(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let data = inner.data.mapv(Float::ln);
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            (inner.data.mapv(Float::ln), inner.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Log, req_grad))
     }
 
     pub fn relu(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let zero = T::zero();
-        let data = inner.data.mapv(|v| if v > zero { v } else { zero });
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            let zero = T::zero();
+            (
+                inner.data.mapv(|v| if v > zero { v } else { zero }),
+                inner.requires_grad,
+            )
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Relu, req_grad))
     }
 
     pub fn sigmoid(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let one = T::one();
-        let data = inner.data.mapv(|v| one / (one + (-v).exp()));
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            let one = T::one();
+            (
+                inner.data.mapv(|v| one / (one + (-v).exp())),
+                inner.requires_grad,
+            )
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Sigmoid, req_grad))
     }
 
     pub fn tanh_val(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let data = inner.data.mapv(|v| {
-            let e2x = (v + v).exp();
-            (e2x - T::one()) / (e2x + T::one())
-        });
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            (
+                inner.data.mapv(|v| {
+                    let e2x = (v + v).exp();
+                    (e2x - T::one()) / (e2x + T::one())
+                }),
+                inner.requires_grad,
+            )
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Tanh, req_grad))
     }
 
-    /// Reduce all elements to a scalar Value by summing. Required before
-    /// calling `.backward()` on array-valued results.
     pub fn sum(self) -> Value<T> {
-        let inner = self.lock_inner();
-        let total = inner.data.iter().copied().fold(T::zero(), |a, b| a + b);
-        let data = ArrayD::from_elem(ndarray::IxDyn(&[]), total);
-        let req_grad = inner.requires_grad;
-        drop(inner);
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            let total = inner.data.iter().copied().fold(T::zero(), |a, b| a + b);
+            (ArrayD::from_elem(ndarray::IxDyn(&[]), total), inner.requires_grad)
+        };
         Value::from_inner(Inner::from_op(data, vec![self], Op::Sum, req_grad))
     }
 }
