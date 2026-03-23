@@ -42,6 +42,35 @@ impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
     }
 }
 
+macro_rules! impl_binop_variants {
+    ($trait:ident, $method:ident) => {
+        impl<T: Float + Send + Sync> $trait for &Value<T> {
+            type Output = Value<T>;
+            fn $method(self, rhs: &Value<T>) -> Value<T> { self.clone().$method(rhs.clone()) }
+        }
+
+        impl<T: Float + Send + Sync> $trait<&Value<T>> for Value<T> {
+            type Output = Value<T>;
+            fn $method(self, rhs: &Value<T>) -> Value<T> { self.$method(rhs.clone()) }
+        }
+
+        impl<T: Float + Send + Sync> $trait<Value<T>> for &Value<T> {
+            type Output = Value<T>;
+            fn $method(self, rhs: Value<T>) -> Value<T> { self.clone().$method(rhs) }
+        }
+
+        impl<T: Float + Send + Sync> $trait<T> for Value<T> {
+            type Output = Value<T>;
+            fn $method(self, rhs: T) -> Value<T> { self.$method(Value::scalar(rhs)) }
+        }
+
+        impl<T: Float + Send + Sync> $trait<T> for &Value<T> {
+            type Output = Value<T>;
+            fn $method(self, rhs: T) -> Value<T> { self.clone().$method(rhs) }
+        }
+    };
+}
+
 impl<T: Float + Send + Sync> Add for Value<T> {
     type Output = Value<T>;
 
@@ -90,6 +119,11 @@ impl<T: Float + Send + Sync> Div for Value<T> {
     }
 }
 
+impl_binop_variants!(Add, add);
+impl_binop_variants!(Sub, sub);
+impl_binop_variants!(Mul, mul);
+impl_binop_variants!(Div, div);
+
 impl<T: Float + Send + Sync> Neg for Value<T> {
     type Output = Value<T>;
 
@@ -102,28 +136,13 @@ impl<T: Float + Send + Sync> Neg for Value<T> {
     }
 }
 
-impl<T: Float + Send + Sync> Add<T> for Value<T> {
+impl<T: Float + Send + Sync> Neg for &Value<T> {
     type Output = Value<T>;
-    fn add(self, rhs: T) -> Value<T> { self + Value::scalar(rhs) }
-}
-
-impl<T: Float + Send + Sync> Sub<T> for Value<T> {
-    type Output = Value<T>;
-    fn sub(self, rhs: T) -> Value<T> { self - Value::scalar(rhs) }
-}
-
-impl<T: Float + Send + Sync> Mul<T> for Value<T> {
-    type Output = Value<T>;
-    fn mul(self, rhs: T) -> Value<T> { self * Value::scalar(rhs) }
-}
-
-impl<T: Float + Send + Sync> Div<T> for Value<T> {
-    type Output = Value<T>;
-    fn div(self, rhs: T) -> Value<T> { self / Value::scalar(rhs) }
+    fn neg(self) -> Value<T> { -(self.clone()) }
 }
 
 impl<T: Float + Send + Sync> Value<T> {
-    pub fn pow(self, exponent: T) -> Value<T> {
+    pub fn pow(&self, exponent: T) -> Value<T> {
         let (data, exp_arr, req_grad) = {
             let inner = self.lock_inner();
             (
@@ -132,26 +151,26 @@ impl<T: Float + Send + Sync> Value<T> {
                 inner.requires_grad,
             )
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Pow(exp_arr), req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Pow(exp_arr), req_grad))
     }
 
-    pub fn exp(self) -> Value<T> {
+    pub fn exp(&self) -> Value<T> {
         let (data, req_grad) = {
             let inner = self.lock_inner();
             (inner.data.mapv(Float::exp), inner.requires_grad)
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Exp, req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Exp, req_grad))
     }
 
-    pub fn log(self) -> Value<T> {
+    pub fn log(&self) -> Value<T> {
         let (data, req_grad) = {
             let inner = self.lock_inner();
             (inner.data.mapv(Float::ln), inner.requires_grad)
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Log, req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Log, req_grad))
     }
 
-    pub fn relu(self) -> Value<T> {
+    pub fn relu(&self) -> Value<T> {
         let (data, req_grad) = {
             let inner = self.lock_inner();
             let zero = T::zero();
@@ -160,10 +179,10 @@ impl<T: Float + Send + Sync> Value<T> {
                 inner.requires_grad,
             )
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Relu, req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Relu, req_grad))
     }
 
-    pub fn sigmoid(self) -> Value<T> {
+    pub fn sigmoid(&self) -> Value<T> {
         let (data, req_grad) = {
             let inner = self.lock_inner();
             let one = T::one();
@@ -172,10 +191,10 @@ impl<T: Float + Send + Sync> Value<T> {
                 inner.requires_grad,
             )
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Sigmoid, req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Sigmoid, req_grad))
     }
 
-    pub fn tanh_val(self) -> Value<T> {
+    pub fn tanh_val(&self) -> Value<T> {
         let (data, req_grad) = {
             let inner = self.lock_inner();
             (
@@ -186,15 +205,15 @@ impl<T: Float + Send + Sync> Value<T> {
                 inner.requires_grad,
             )
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Tanh, req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Tanh, req_grad))
     }
 
-    pub fn sum(self) -> Value<T> {
+    pub fn sum(&self) -> Value<T> {
         let (data, req_grad) = {
             let inner = self.lock_inner();
             let total = inner.data.iter().copied().fold(T::zero(), |a, b| a + b);
             (ArrayD::from_elem(ndarray::IxDyn(&[]), total), inner.requires_grad)
         };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Sum, req_grad))
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Sum, req_grad))
     }
 }

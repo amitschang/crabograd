@@ -17,7 +17,7 @@ mod tests {
     fn test_scalar_add() {
         let a = Value::scalar(3.0_f64);
         let b = Value::scalar(4.0_f64);
-        let c = a.clone() + b.clone();
+        let c = &a + &b;
         c.backward();
         assert_eq!(a.grad().unwrap().into_raw_vec_and_offset().0, vec![1.0]);
         assert_eq!(b.grad().unwrap().into_raw_vec_and_offset().0, vec![1.0]);
@@ -27,7 +27,7 @@ mod tests {
     fn test_scalar_mul() {
         let a = Value::scalar(3.0_f64);
         let b = Value::scalar(4.0_f64);
-        let c = a.clone() * b.clone();
+        let c = &a * &b;
         c.backward();
         assert_eq!(a.grad().unwrap().into_raw_vec_and_offset().0, vec![4.0]);
         assert_eq!(b.grad().unwrap().into_raw_vec_and_offset().0, vec![3.0]);
@@ -36,7 +36,7 @@ mod tests {
     #[test]
     fn test_x_squared() {
         let x = Value::scalar(5.0_f64);
-        let y = x.clone().pow(2.0);
+        let y = x.pow(2.0);
         y.backward();
         assert!((x.grad().unwrap().into_raw_vec_and_offset().0[0] - 10.0).abs() < 1e-10);
     }
@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn test_chain_rule() {
         let x = Value::scalar(2.0_f64);
-        let y = x.clone().pow(2.0).exp();
+        let y = x.pow(2.0).exp();
         y.backward();
         let expected = 2.0 * 2.0 * (4.0_f64).exp();
         let got = x.grad().unwrap().into_raw_vec_and_offset().0[0];
@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn test_sigmoid() {
         let x = Value::scalar(0.0_f64);
-        let y = x.clone().sigmoid();
+        let y = x.sigmoid();
         y.backward();
         let data = y.data().into_raw_vec_and_offset().0[0];
         let grad = x.grad().unwrap().into_raw_vec_and_offset().0[0];
@@ -68,12 +68,12 @@ mod tests {
     #[test]
     fn test_relu() {
         let x = Value::scalar(3.0_f64);
-        let y = x.clone().relu();
+        let y = x.relu();
         y.backward();
         assert_eq!(x.grad().unwrap().into_raw_vec_and_offset().0[0], 1.0);
 
         let x2 = Value::scalar(-2.0_f64);
-        let y2 = x2.clone().relu();
+        let y2 = x2.relu();
         y2.backward();
         assert_eq!(x2.grad().unwrap().into_raw_vec_and_offset().0[0], 0.0);
     }
@@ -82,7 +82,7 @@ mod tests {
     fn test_sub_div() {
         let a = Value::scalar(6.0_f64);
         let b = Value::scalar(3.0_f64);
-        let c = (a.clone() - b.clone()) / b.clone();
+        let c = (&a - &b) / &b;
         c.backward();
         let ga = a.grad().unwrap().into_raw_vec_and_offset().0[0];
         let gb = b.grad().unwrap().into_raw_vec_and_offset().0[0];
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn test_log() {
         let x = Value::scalar(2.0_f64);
-        let y = x.clone().log();
+        let y = x.log();
         y.backward();
         let grad = x.grad().unwrap().into_raw_vec_and_offset().0[0];
         assert!((grad - 0.5).abs() < 1e-10);
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn test_neg() {
         let x = Value::scalar(3.0_f64);
-        let y = -x.clone();
+        let y = -&x;
         y.backward();
         assert_eq!(x.grad().unwrap().into_raw_vec_and_offset().0[0], -1.0);
     }
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn test_tanh() {
         let x = Value::scalar(0.0_f64);
-        let y = x.clone().tanh_val();
+        let y = x.tanh_val();
         y.backward();
         let data = y.data().into_raw_vec_and_offset().0[0];
         let grad = x.grad().unwrap().into_raw_vec_and_offset().0[0];
@@ -122,7 +122,7 @@ mod tests {
     fn test_array_elementwise_mul() {
         let a = Value::from_array(array![2.0_f64, 3.0].into_dyn());
         let b = Value::from_array(array![4.0_f64, 5.0].into_dyn());
-        let c = (a.clone() * b.clone()).sum();
+        let c = (&a * &b).sum();
         c.backward();
         assert_eq!(a.grad().unwrap().as_slice().unwrap(), &[4.0, 5.0]);
         assert_eq!(b.grad().unwrap().as_slice().unwrap(), &[2.0, 3.0]);
@@ -131,24 +131,24 @@ mod tests {
     #[test]
     fn test_array_sum_grad() {
         let x = Value::from_array(array![1.0_f64, 2.0, 3.0].into_dyn());
-        let y = x.clone().sum();
+        let y = x.sum();
         y.backward();
         assert_eq!(x.grad().unwrap().as_slice().unwrap(), &[1.0, 1.0, 1.0]);
     }
 
     fn numerical_grad_check<F>(f: F, x_val: f64, eps: f64, tol: f64)
     where
-        F: Fn(Value<f64>) -> Value<f64>,
+        F: Fn(&Value<f64>) -> Value<f64>,
     {
         let x = Value::scalar(x_val);
-        let y = f(x.clone());
+        let y = f(&x);
         y.backward();
         let analytic = x.grad().unwrap().into_raw_vec_and_offset().0[0];
 
         let x_plus = Value::scalar(x_val + eps);
         let x_minus = Value::scalar(x_val - eps);
-        let y_plus = f(x_plus).data().into_raw_vec_and_offset().0[0];
-        let y_minus = f(x_minus).data().into_raw_vec_and_offset().0[0];
+        let y_plus = f(&x_plus).data().into_raw_vec_and_offset().0[0];
+        let y_minus = f(&x_minus).data().into_raw_vec_and_offset().0[0];
         let numerical = (y_plus - y_minus) / (2.0 * eps);
 
         assert!(
@@ -160,7 +160,6 @@ mod tests {
 
     #[test]
     fn test_numerical_grad_x_cubed() {
-        // f(x) = x^3
         numerical_grad_check(|x| x.pow(3.0), 2.0, 1e-5, 1e-5);
     }
 
@@ -186,10 +185,9 @@ mod tests {
 
     #[test]
     fn test_numerical_grad_composition() {
-        // f(x) = sigmoid(x^2 + exp(x))
         numerical_grad_check(
             |x| {
-                let x2 = x.clone().pow(2.0);
+                let x2 = x.pow(2.0);
                 let ex = x.exp();
                 (x2 + ex).sigmoid()
             },
