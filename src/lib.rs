@@ -3,7 +3,7 @@ mod inner;
 mod ops;
 mod value;
 
-pub use value::Value;
+pub use value::{Gradients, Value};
 
 #[cfg(test)]
 mod tests {
@@ -18,9 +18,9 @@ mod tests {
         let a = Value::scalar(3.0_f64);
         let b = Value::scalar(4.0_f64);
         let c = &a + &b;
-        c.backward();
-        assert_eq!(a.grad().unwrap().into_raw_vec_and_offset().0, vec![1.0]);
-        assert_eq!(b.grad().unwrap().into_raw_vec_and_offset().0, vec![1.0]);
+        let (da, db) = c.gradients((&a, &b));
+        assert_eq!(da.unwrap().as_slice().unwrap(), &[1.0]);
+        assert_eq!(db.unwrap().as_slice().unwrap(), &[1.0]);
     }
 
     #[test]
@@ -28,9 +28,9 @@ mod tests {
         let a = Value::scalar(3.0_f64);
         let b = Value::scalar(4.0_f64);
         let c = &a * &b;
-        c.backward();
-        assert_eq!(a.grad().unwrap().into_raw_vec_and_offset().0, vec![4.0]);
-        assert_eq!(b.grad().unwrap().into_raw_vec_and_offset().0, vec![3.0]);
+        let (da, db) = c.gradients((&a, &b));
+        assert_eq!(da.unwrap().as_slice().unwrap(), &[4.0]);
+        assert_eq!(db.unwrap().as_slice().unwrap(), &[3.0]);
     }
 
     #[test]
@@ -38,7 +38,7 @@ mod tests {
         let x = Value::scalar(5.0_f64);
         let y = x.pow(2.0);
         y.backward();
-        assert!((x.grad().unwrap().into_raw_vec_and_offset().0[0] - 10.0).abs() < 1e-10);
+        assert!((x.grad().unwrap().first().copied().unwrap() - 10.0).abs() < 1e-10);
     }
 
     #[test]
@@ -47,7 +47,7 @@ mod tests {
         let y = x.pow(2.0).exp();
         y.backward();
         let expected = 2.0 * 2.0 * (4.0_f64).exp();
-        let got = x.grad().unwrap().into_raw_vec_and_offset().0[0];
+        let got = x.grad().unwrap().first().copied().unwrap();
         assert!(
             (got - expected).abs() < 1e-8,
             "expected {expected}, got {got}"
@@ -59,8 +59,8 @@ mod tests {
         let x = Value::scalar(0.0_f64);
         let y = x.sigmoid();
         y.backward();
-        let data = y.data().into_raw_vec_and_offset().0[0];
-        let grad = x.grad().unwrap().into_raw_vec_and_offset().0[0];
+        let data = y.data().first().copied().unwrap();
+        let grad = x.grad().unwrap().first().copied().unwrap();
         assert!((data - 0.5).abs() < 1e-10);
         assert!((grad - 0.25).abs() < 1e-10);
     }
@@ -70,12 +70,12 @@ mod tests {
         let x = Value::scalar(3.0_f64);
         let y = x.relu();
         y.backward();
-        assert_eq!(x.grad().unwrap().into_raw_vec_and_offset().0[0], 1.0);
+        assert_eq!(x.grad().unwrap().first().copied().unwrap(), 1.0);
 
         let x2 = Value::scalar(-2.0_f64);
         let y2 = x2.relu();
         y2.backward();
-        assert_eq!(x2.grad().unwrap().into_raw_vec_and_offset().0[0], 0.0);
+        assert_eq!(x2.grad().unwrap().first().copied().unwrap(), 0.0);
     }
 
     #[test]
@@ -84,8 +84,8 @@ mod tests {
         let b = Value::scalar(3.0_f64);
         let c = (&a - &b) / &b;
         c.backward();
-        let ga = a.grad().unwrap().into_raw_vec_and_offset().0[0];
-        let gb = b.grad().unwrap().into_raw_vec_and_offset().0[0];
+        let ga = a.grad().unwrap().first().copied().unwrap();
+        let gb = b.grad().unwrap().first().copied().unwrap();
         assert!((ga - 1.0 / 3.0).abs() < 1e-10, "da = {ga}");
         assert!((gb - (-6.0 / 9.0)).abs() < 1e-10, "db = {gb}");
     }
@@ -95,7 +95,7 @@ mod tests {
         let x = Value::scalar(2.0_f64);
         let y = x.log();
         y.backward();
-        let grad = x.grad().unwrap().into_raw_vec_and_offset().0[0];
+        let grad = x.grad().unwrap().first().copied().unwrap();
         assert!((grad - 0.5).abs() < 1e-10);
     }
 
@@ -104,7 +104,7 @@ mod tests {
         let x = Value::scalar(3.0_f64);
         let y = -&x;
         y.backward();
-        assert_eq!(x.grad().unwrap().into_raw_vec_and_offset().0[0], -1.0);
+        assert_eq!(x.grad().unwrap().first().copied().unwrap(), -1.0);
     }
 
     #[test]
@@ -112,8 +112,8 @@ mod tests {
         let x = Value::scalar(0.0_f64);
         let y = x.tanh_val();
         y.backward();
-        let data = y.data().into_raw_vec_and_offset().0[0];
-        let grad = x.grad().unwrap().into_raw_vec_and_offset().0[0];
+        let data = y.data().first().copied().unwrap();
+        let grad = x.grad().unwrap().first().copied().unwrap();
         assert!(data.abs() < 1e-10);
         assert!((grad - 1.0).abs() < 1e-10);
     }
@@ -136,6 +136,26 @@ mod tests {
         assert_eq!(x.grad().unwrap().as_slice().unwrap(), &[1.0, 1.0, 1.0]);
     }
 
+    #[test]
+    fn test_gradients_single() {
+        let x = Value::scalar(5.0_f64);
+        let y = x.pow(2.0);
+        let dx = y.gradients(&x);
+        assert!((dx.unwrap().first().copied().unwrap() - 10.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_gradients_pair() {
+        let a = Value::scalar(6.0_f64);
+        let b = Value::scalar(3.0_f64);
+        let c = (&a - &b) / &b;
+        let (da, db) = c.gradients((&a, &b));
+        let da = *da.unwrap().first().unwrap();
+        let db = db.unwrap().first().copied().unwrap();
+        assert!((da - 1.0 / 3.0).abs() < 1e-10);
+        assert!((db - (-6.0 / 9.0)).abs() < 1e-10);
+    }
+
     fn numerical_grad_check<F>(f: F, x_val: f64, eps: f64, tol: f64)
     where
         F: Fn(&Value<f64>) -> Value<f64>,
@@ -143,12 +163,12 @@ mod tests {
         let x = Value::scalar(x_val);
         let y = f(&x);
         y.backward();
-        let analytic = x.grad().unwrap().into_raw_vec_and_offset().0[0];
+        let analytic = x.grad().unwrap().first().copied().unwrap();
 
         let x_plus = Value::scalar(x_val + eps);
         let x_minus = Value::scalar(x_val - eps);
-        let y_plus = f(&x_plus).data().into_raw_vec_and_offset().0[0];
-        let y_minus = f(&x_minus).data().into_raw_vec_and_offset().0[0];
+        let y_plus = f(&x_plus).data().first().copied().unwrap();
+        let y_minus = f(&x_minus).data().first().copied().unwrap();
         let numerical = (y_plus - y_minus) / (2.0 * eps);
 
         assert!(
@@ -195,5 +215,36 @@ mod tests {
             1e-5,
             1e-4,
         );
+    }
+
+    #[test]
+    fn test_least_squares() {
+        // y = 2x + 1, fit w and b from data
+        let xs = Value::from_array(array![1.0_f64, 2.0, 3.0, 4.0].into_dyn()).no_grad();
+        let ys = Value::from_array(array![3.0_f64, 5.0, 7.0, 9.0].into_dyn()).no_grad();
+
+        // initial params (wrong on purpose)
+        let w = Value::scalar(0.0_f64);
+        let b = Value::scalar(0.0_f64);
+
+        // forward: pred = w*x + b, loss = sum((pred - y)^2) / n
+        let pred = &w * &xs + &b;
+        let diff = pred - &ys;
+        let loss = diff.pow(2.0).sum() / 4.0;
+
+        let (dw, db) = loss.gradients((&w, &b));
+        let dw = dw.unwrap().first().copied().unwrap();
+        let db = db.unwrap().first().copied().unwrap();
+
+        // Analytic: loss = sum((w*xi + b - yi)^2)/4
+        // At w=0, b=0: pred=[0,0,0,0], diff=[-3,-5,-7,-9]
+        // dloss/dw = 2*sum(diff * x)/4 = sum([-3,-10,-21,-36])/2 = -35.0
+        // dloss/db = 2*sum(diff)/4 = (-3-5-7-9)/2 = -12.0
+        assert!((dw - (-35.0)).abs() < 1e-10, "dw = {dw}");
+        assert!((db - (-12.0)).abs() < 1e-10, "db = {db}");
+
+        // data should have no gradient
+        assert!(xs.grad().is_none());
+        assert!(ys.grad().is_none());
     }
 }

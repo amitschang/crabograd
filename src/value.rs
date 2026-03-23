@@ -70,7 +70,58 @@ impl<T: Float + Send + Sync> Value<T> {
     pub fn zero_grad(&self) {
         self.lock_inner().grad = None;
     }
+
+    /// Run backward and extract gradients for the given parameters.
+    ///
+    /// Accepts a single `&Value`, a tuple of `&Value`s (up to 6), or a
+    /// `&[Value<T>]` / `Vec<Value<T>>` for arbitrary counts.
+    ///
+    /// Returns `Option<ArrayD<T>>` per parameter (matching the input shape).
+    pub fn gradients<G: Gradients<T>>(&self, wrt: G) -> G::Output {
+        self.backward();
+        wrt.collect_grads()
+    }
 }
+
+pub trait Gradients<T: Float + Send + Sync> {
+    type Output;
+    fn collect_grads(&self) -> Self::Output;
+}
+
+impl<T: Float + Send + Sync> Gradients<T> for &Value<T> {
+    type Output = Option<ArrayD<T>>;
+    fn collect_grads(&self) -> Self::Output { self.grad() }
+}
+
+impl<T: Float + Send + Sync> Gradients<T> for &[Value<T>] {
+    type Output = Vec<Option<ArrayD<T>>>;
+    fn collect_grads(&self) -> Self::Output { self.iter().map(|v| v.grad()).collect() }
+}
+
+impl<T: Float + Send + Sync> Gradients<T> for Vec<&Value<T>> {
+    type Output = Vec<Option<ArrayD<T>>>;
+    fn collect_grads(&self) -> Self::Output { self.iter().map(|v| v.grad()).collect() }
+}
+
+macro_rules! impl_gradients_tuple {
+    ($($idx:tt),+) => {
+        impl<'a, T: Float + Send + Sync> Gradients<T> for ( $( impl_gradients_tuple!(@ref_val $idx, 'a, T), )+ ) {
+            type Output = ( $( impl_gradients_tuple!(@opt $idx, T), )+ );
+            fn collect_grads(&self) -> Self::Output {
+                ( $( self.$idx.grad(), )+ )
+            }
+        }
+    };
+    (@ref_val $idx:tt, $lt:lifetime, $T:ident) => { &$lt Value<$T> };
+    (@opt $idx:tt, $T:ident) => { Option<ArrayD<$T>> };
+}
+
+impl_gradients_tuple!(0);
+impl_gradients_tuple!(0, 1);
+impl_gradients_tuple!(0, 1, 2);
+impl_gradients_tuple!(0, 1, 2, 3);
+impl_gradients_tuple!(0, 1, 2, 3, 4);
+impl_gradients_tuple!(0, 1, 2, 3, 4, 5);
 
 // -- Display / Debug --------------------------------------------------------
 

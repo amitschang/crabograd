@@ -144,19 +144,55 @@ impl<T: Float + Send + Sync> Value<T> {
 }
 
 /// Accumulate gradient into a node (add to existing, or set if first time).
+/// If the gradient was broadcast during the forward pass (e.g. scalar + array),
+/// reduce it back to the node's data shape by summing over broadcast dimensions.
 fn accumulate_grad<T: Float + Send + Sync>(node: &Value<T>, grad: &ArrayD<T>) {
     let mut inner = node.lock_inner();
     if !inner.requires_grad {
         return;
     }
+    let reduced = reduce_to_shape(grad, inner.data.shape());
     match &inner.grad {
         Some(existing) => {
-            inner.grad = Some(existing + grad);
+            inner.grad = Some(existing + &reduced);
         }
         None => {
-            inner.grad = Some(grad.clone());
+            inner.grad = Some(reduced);
         }
     }
+}
+
+/// Sum `grad` along any axes that were broadcast to go from `target_shape` to
+/// `grad.shape()`. Handles both leading-dimension broadcasts (e.g. [] → [4])
+/// and per-axis broadcasts (e.g. [1,3] → [2,3]).
+fn reduce_to_shape<T: Float + Send + Sync>(grad: &ArrayD<T>, target_shape: &[usize]) -> ArrayD<T> {
+    let grad_shape = grad.shape();
+    if grad_shape == target_shape {
+        return grad.clone();
+    }
+
+    // Scalar target: just sum everything
+    if target_shape.is_empty() {
+        let total = grad.iter().copied().fold(T::zero(), |a, b| a + b);
+        return ArrayD::from_elem(ndarray::IxDyn(&[]), total);
+    }
+
+    let mut result = grad.clone();
+
+    // Sum over leading axes that don't exist in target
+    let extra = result.ndim() - target_shape.len();
+    for _ in 0..extra {
+        result = result.sum_axis(ndarray::Axis(0));
+    }
+
+    // Sum over axes where target has size 1 but grad doesn't
+    for (ax, &tgt) in target_shape.iter().enumerate() {
+        if tgt == 1 && result.shape()[ax] != 1 {
+            result = result.sum_axis(ndarray::Axis(ax)).insert_axis(ndarray::Axis(ax));
+        }
+    }
+
+    result
 }
 
 /// Build a topological ordering via DFS using pointer identity.
