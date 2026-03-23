@@ -247,4 +247,60 @@ mod tests {
         assert!(xs.grad().is_none());
         assert!(ys.grad().is_none());
     }
+
+    #[test]
+    fn test_mean() {
+        let x = Value::from_array(array![2.0_f64, 4.0, 6.0].into_dyn());
+        let y = x.mean();
+        assert!((y.data().first().copied().unwrap() - 4.0).abs() < 1e-10);
+        y.backward();
+        // d/dx mean(x) = 1/3 for each element
+        let g = x.grad().unwrap();
+        let expected = 1.0 / 3.0;
+        for &v in g.as_slice().unwrap() {
+            assert!((v - expected).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn test_min_val() {
+        let x = Value::from_array(array![5.0_f64, 2.0, 8.0, 2.0].into_dyn());
+        let y = x.min_val();
+        assert!((y.data().first().copied().unwrap() - 2.0).abs() < 1e-10);
+        y.backward();
+        // gradient distributed equally among the two min elements
+        let g = x.grad().unwrap();
+        assert_eq!(g.as_slice().unwrap(), &[0.0, 0.5, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn test_max_val() {
+        let x = Value::from_array(array![1.0_f64, 7.0, 3.0].into_dyn());
+        let y = x.max_val();
+        assert!((y.data().first().copied().unwrap() - 7.0).abs() < 1e-10);
+        y.backward();
+        // gradient flows only to the max element
+        let g = x.grad().unwrap();
+        assert_eq!(g.as_slice().unwrap(), &[0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn test_mean_in_loss() {
+        // Same least-squares but using .mean() instead of .sum()/4
+        let xs = Value::from_array(array![1.0_f64, 2.0, 3.0, 4.0].into_dyn()).no_grad();
+        let ys = Value::from_array(array![3.0_f64, 5.0, 7.0, 9.0].into_dyn()).no_grad();
+        let w = Value::scalar(0.0_f64);
+        let b = Value::scalar(0.0_f64);
+
+        let pred = &w * &xs + &b;
+        let diff = pred - &ys;
+        let loss = diff.pow(2.0).mean();
+
+        let (dw, db) = loss.gradients((&w, &b));
+        let dw = dw.unwrap().first().copied().unwrap();
+        let db = db.unwrap().first().copied().unwrap();
+
+        assert!((dw - (-35.0)).abs() < 1e-10, "dw = {dw}");
+        assert!((db - (-12.0)).abs() < 1e-10, "db = {db}");
+    }
 }

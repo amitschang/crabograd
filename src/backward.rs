@@ -132,9 +132,39 @@ impl<T: Float + Send + Sync> Value<T> {
                 Op::Sum => {
                     // d/dx sum(x) = ones_like(x) * upstream
                     let child_shape = children[0].lock_inner().data.raw_dim();
-                    // upstream grad is scalar; broadcast it to child shape
-                    let scalar_grad = grad.iter().next().copied().unwrap_or(T::zero());
+                    let scalar_grad = grad.first().copied().unwrap();
                     let g = ArrayD::from_elem(child_shape, scalar_grad);
+                    drop(inner);
+                    accumulate_grad(&children[0], &g);
+                }
+                Op::Mean => {
+                    // d/dx mean(x) = (1/n) * ones_like(x) * upstream
+                    let child_data = children[0].lock_inner().data.clone();
+                    let n = T::from(child_data.len()).unwrap();
+                    let scalar_grad = grad.first().copied().unwrap() / n;
+                    let g = ArrayD::from_elem(child_data.raw_dim(), scalar_grad);
+                    drop(inner);
+                    accumulate_grad(&children[0], &g);
+                }
+                Op::Min => {
+                    // Subgradient: distribute upstream equally among min elements
+                    let child_data = children[0].lock_inner().data.clone();
+                    let min_val = inner.data.first().copied().unwrap();
+                    let scalar_grad = grad.first().copied().unwrap();
+                    let count = child_data.iter().filter(|&&v| v == min_val).count();
+                    let share = scalar_grad / T::from(count).unwrap();
+                    let g = child_data.mapv(|v| if v == min_val { share } else { T::zero() });
+                    drop(inner);
+                    accumulate_grad(&children[0], &g);
+                }
+                Op::Max => {
+                    // Subgradient: distribute upstream equally among max elements
+                    let child_data = children[0].lock_inner().data.clone();
+                    let max_val = inner.data.first().copied().unwrap();
+                    let scalar_grad = grad.first().copied().unwrap();
+                    let count = child_data.iter().filter(|&&v| v == max_val).count();
+                    let share = scalar_grad / T::from(count).unwrap();
+                    let g = child_data.mapv(|v| if v == max_val { share } else { T::zero() });
                     drop(inner);
                     accumulate_grad(&children[0], &g);
                 }

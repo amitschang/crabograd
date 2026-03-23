@@ -21,6 +21,9 @@ pub enum Op<T: Float + Send + Sync> {
     Sigmoid,
     Tanh,
     Sum,
+    Mean,
+    Min,
+    Max,
 }
 
 impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
@@ -38,6 +41,9 @@ impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
             Op::Sigmoid => write!(f, "Sigmoid"),
             Op::Tanh => write!(f, "Tanh"),
             Op::Sum => write!(f, "Sum"),
+            Op::Mean => write!(f, "Mean"),
+            Op::Min => write!(f, "Min"),
+            Op::Max => write!(f, "Max"),
         }
     }
 }
@@ -215,5 +221,33 @@ impl<T: Float + Send + Sync> Value<T> {
             (ArrayD::from_elem(ndarray::IxDyn(&[]), total), inner.requires_grad)
         };
         Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Sum, req_grad))
+    }
+
+    pub fn mean(&self) -> Value<T> {
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            let n = T::from(inner.data.len()).unwrap();
+            let total = inner.data.iter().copied().fold(T::zero(), |a, b| a + b);
+            (ArrayD::from_elem(ndarray::IxDyn(&[]), total / n), inner.requires_grad)
+        };
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Mean, req_grad))
+    }
+
+    pub fn min_val(&self) -> Value<T> {
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            let min = inner.data.iter().copied().fold(T::infinity(), Float::min);
+            (ArrayD::from_elem(ndarray::IxDyn(&[]), min), inner.requires_grad)
+        };
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Min, req_grad))
+    }
+
+    pub fn max_val(&self) -> Value<T> {
+        let (data, req_grad) = {
+            let inner = self.lock_inner();
+            let max = inner.data.iter().copied().fold(T::neg_infinity(), Float::max);
+            (ArrayD::from_elem(ndarray::IxDyn(&[]), max), inner.requires_grad)
+        };
+        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Max, req_grad))
     }
 }
