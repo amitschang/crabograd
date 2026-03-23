@@ -8,7 +8,7 @@ use crate::value::Value;
 
 /// Records which operation produced a node, carrying any auxiliary data
 /// needed for the backward pass.
-pub enum Op<T: Float + Send + Sync + 'static> {
+pub enum Op<T: Float + Send + Sync> {
     Add,
     Sub,
     Mul,
@@ -23,7 +23,7 @@ pub enum Op<T: Float + Send + Sync + 'static> {
     Sum,
 }
 
-impl<T: Float + Send + Sync + 'static> std::fmt::Debug for Op<T> {
+impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Op::Add => write!(f, "Add"),
@@ -42,7 +42,7 @@ impl<T: Float + Send + Sync + 'static> std::fmt::Debug for Op<T> {
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Add for Value<T> {
+impl<T: Float + Send + Sync> Add for Value<T> {
     type Output = Value<T>;
 
     fn add(self, rhs: Value<T>) -> Value<T> {
@@ -54,7 +54,7 @@ impl<T: Float + Send + Sync + 'static> Add for Value<T> {
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Sub for Value<T> {
+impl<T: Float + Send + Sync> Sub for Value<T> {
     type Output = Value<T>;
 
     fn sub(self, rhs: Value<T>) -> Value<T> {
@@ -66,7 +66,7 @@ impl<T: Float + Send + Sync + 'static> Sub for Value<T> {
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Mul for Value<T> {
+impl<T: Float + Send + Sync> Mul for Value<T> {
     type Output = Value<T>;
 
     fn mul(self, rhs: Value<T>) -> Value<T> {
@@ -78,7 +78,7 @@ impl<T: Float + Send + Sync + 'static> Mul for Value<T> {
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Div for Value<T> {
+impl<T: Float + Send + Sync> Div for Value<T> {
     type Output = Value<T>;
 
     fn div(self, rhs: Value<T>) -> Value<T> {
@@ -90,7 +90,7 @@ impl<T: Float + Send + Sync + 'static> Div for Value<T> {
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Neg for Value<T> {
+impl<T: Float + Send + Sync> Neg for Value<T> {
     type Output = Value<T>;
 
     fn neg(self) -> Value<T> {
@@ -102,27 +102,27 @@ impl<T: Float + Send + Sync + 'static> Neg for Value<T> {
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Add<T> for Value<T> {
+impl<T: Float + Send + Sync> Add<T> for Value<T> {
     type Output = Value<T>;
     fn add(self, rhs: T) -> Value<T> { self + Value::scalar(rhs) }
 }
 
-impl<T: Float + Send + Sync + 'static> Sub<T> for Value<T> {
+impl<T: Float + Send + Sync> Sub<T> for Value<T> {
     type Output = Value<T>;
     fn sub(self, rhs: T) -> Value<T> { self - Value::scalar(rhs) }
 }
 
-impl<T: Float + Send + Sync + 'static> Mul<T> for Value<T> {
+impl<T: Float + Send + Sync> Mul<T> for Value<T> {
     type Output = Value<T>;
     fn mul(self, rhs: T) -> Value<T> { self * Value::scalar(rhs) }
 }
 
-impl<T: Float + Send + Sync + 'static> Div<T> for Value<T> {
+impl<T: Float + Send + Sync> Div<T> for Value<T> {
     type Output = Value<T>;
     fn div(self, rhs: T) -> Value<T> { self / Value::scalar(rhs) }
 }
 
-impl<T: Float + Send + Sync + 'static> Value<T> {
+impl<T: Float + Send + Sync> Value<T> {
     pub fn pow(self, exponent: T) -> Value<T> {
         let (data, exp_arr, req_grad) = {
             let inner = self.lock_inner();

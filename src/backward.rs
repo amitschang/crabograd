@@ -6,7 +6,7 @@ use num_traits::Float;
 use crate::ops::Op;
 use crate::value::Value;
 
-impl<T: Float + Send + Sync + 'static> Value<T> {
+impl<T: Float + Send + Sync> Value<T> {
     /// Run reverse-mode automatic differentiation from this (scalar) value.
     ///
     /// Panics if `self` is not a scalar (0-d array). Call `.sum()` first to
@@ -144,7 +144,7 @@ impl<T: Float + Send + Sync + 'static> Value<T> {
 }
 
 /// Accumulate gradient into a node (add to existing, or set if first time).
-fn accumulate_grad<T: Float + Send + Sync + 'static>(node: &Value<T>, grad: &ArrayD<T>) {
+fn accumulate_grad<T: Float + Send + Sync>(node: &Value<T>, grad: &ArrayD<T>) {
     let mut inner = node.lock_inner();
     if !inner.requires_grad {
         return;
@@ -160,11 +160,11 @@ fn accumulate_grad<T: Float + Send + Sync + 'static>(node: &Value<T>, grad: &Arr
 }
 
 /// Build a topological ordering via DFS using pointer identity.
-fn topo_sort<T: Float + Send + Sync + 'static>(root: &Value<T>) -> Vec<Value<T>> {
+fn topo_sort<T: Float + Send + Sync>(root: &Value<T>) -> Vec<Value<T>> {
     let mut visited: HashSet<usize> = HashSet::new();
     let mut order: Vec<Value<T>> = Vec::new();
 
-    fn dfs<T: Float + Send + Sync + 'static>(
+    fn dfs<T: Float + Send + Sync>(
         node: &Value<T>,
         visited: &mut HashSet<usize>,
         order: &mut Vec<Value<T>>,

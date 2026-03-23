@@ -4,7 +4,7 @@ use num_traits::Float;
 use crate::ops::Op;
 use crate::value::Value;
 
-pub(crate) struct Inner<T: Float + Send + Sync + 'static> {
+pub(crate) struct Inner<T: Float + Send + Sync> {
     pub data: ArrayD<T>,
     pub grad: Option<ArrayD<T>>,
     pub children: Vec<Value<T>>,
@@ -12,7 +12,7 @@ pub(crate) struct Inner<T: Float + Send + Sync + 'static> {
     pub requires_grad: bool,
 }
 
-impl<T: Float + Send + Sync + 'static> Inner<T> {
+impl<T: Float + Send + Sync> Inner<T> {
     pub fn new(data: ArrayD<T>, requires_grad: bool) -> Self {
         Inner {
             data,

@@ -10,32 +10,32 @@ use crate::inner::Inner;
 ///
 /// `Value` is cheaply cloneable (reference-counted). Multiple variables can
 /// share the same underlying node in the computation graph.
-pub struct Value<T: Float + Send + Sync + 'static>(pub(crate) Arc<Mutex<Inner<T>>>);
+pub struct Value<T: Float + Send + Sync>(pub(crate) Arc<Mutex<Inner<T>>>);
 
 // Manual Clone — derive can't see through the trait bounds easily.
-impl<T: Float + Send + Sync + 'static> Clone for Value<T> {
+impl<T: Float + Send + Sync> Clone for Value<T> {
     fn clone(&self) -> Self {
         Value(Arc::clone(&self.0))
     }
 }
 
-impl<T: Float + Send + Sync + 'static> Value<T> {
+impl<T: Float + Send + Sync> Value<T> {
     // -- constructors -------------------------------------------------------
 
-    /// Create a scalar (0-dimensional) leaf value.
+    /// Create a scalar (0-dimensional) leaf value. Tracks gradients by default.
     pub fn scalar(val: T) -> Self {
         let data = ArrayD::from_elem(ndarray::IxDyn(&[]), val);
-        Value(Arc::new(Mutex::new(Inner::new(data, false))))
+        Value(Arc::new(Mutex::new(Inner::new(data, true))))
     }
 
-    /// Create a leaf value from an existing ndarray.
+    /// Create a leaf value from an existing ndarray. Tracks gradients by default.
     pub fn from_array(arr: ArrayD<T>) -> Self {
-        Value(Arc::new(Mutex::new(Inner::new(arr, false))))
+        Value(Arc::new(Mutex::new(Inner::new(arr, true))))
     }
 
-    /// Mark this value as requiring gradient computation.
-    pub fn with_grad(self) -> Self {
-        self.lock_inner().requires_grad = true;
+    /// Disable gradient tracking for this value.
+    pub fn no_grad(self) -> Self {
+        self.lock_inner().requires_grad = false;
         self
     }
 
