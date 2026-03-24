@@ -58,13 +58,11 @@ impl<T: Float + Send + Sync> Value<T> {
 
             match op {
                 Op::Add => {
-                    drop(inner);
                     accumulate_grad(&children[0], &grad)?;
                     accumulate_grad(&children[1], &grad)?;
                 }
                 Op::Sub => {
                     let neg_grad = grad.mapv(|v| v.neg());
-                    drop(inner);
                     accumulate_grad(&children[0], &grad)?;
                     accumulate_grad(&children[1], &neg_grad)?;
                 }
@@ -73,7 +71,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let rd = require_data(&children[1])?;
                     let gl = &grad * &rd;
                     let gr = &grad * &ld;
-                    drop(inner);
                     accumulate_grad(&children[0], &gl)?;
                     accumulate_grad(&children[1], &gr)?;
                 }
@@ -83,13 +80,11 @@ impl<T: Float + Send + Sync> Value<T> {
                     let rd = require_data(&children[1])?;
                     let gl = grad.mapv(|g| g) / &rd;
                     let gr = (&grad * &ld).mapv(|v| v.neg()) / rd.mapv(|v| v * v);
-                    drop(inner);
                     accumulate_grad(&children[0], &gl)?;
                     accumulate_grad(&children[1], &gr)?;
                 }
                 Op::Neg => {
                     let neg_grad = grad.mapv(|v| v.neg());
-                    drop(inner);
                     accumulate_grad(&children[0], &neg_grad)?;
                 }
                 Op::Pow(exponent) => {
@@ -99,20 +94,17 @@ impl<T: Float + Send + Sync> Value<T> {
                     let one = T::one();
                     let local = base.mapv(|b| e * b.powf(e - one));
                     let g = &grad * &local;
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Exp => {
                     // d/dx exp(x) = exp(x) = output
                     let g = &grad * data;
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Log => {
                     // d/dx ln(x) = 1/x
                     let base = require_data(&children[0])?;
                     let g = grad / &base;
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Relu => {
@@ -121,7 +113,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let one = T::one();
                     let mask = base.mapv(|v| if v > zero { one } else { zero });
                     let g = &grad * &mask;
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Sigmoid => {
@@ -129,7 +120,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let one = T::one();
                     let local = data.mapv(|s| s * (one - s));
                     let g = &grad * &local;
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Tanh => {
@@ -137,7 +127,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let one = T::one();
                     let local = data.mapv(|t| one - t * t);
                     let g = &grad * &local;
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Sum => {
@@ -145,7 +134,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let child_data = require_data(&children[0])?;
                     let scalar_grad = grad.first().copied().unwrap();
                     let g = ArrayD::from_elem(child_data.raw_dim(), scalar_grad);
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Mean => {
@@ -154,7 +142,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let n = T::from(child_data.len()).unwrap();
                     let scalar_grad = grad.first().copied().unwrap() / n;
                     let g = ArrayD::from_elem(child_data.raw_dim(), scalar_grad);
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Min => {
@@ -165,7 +152,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let count = child_data.iter().filter(|&&v| v == min_val).count();
                     let share = scalar_grad / T::from(count).unwrap();
                     let g = child_data.mapv(|v| if v == min_val { share } else { T::zero() });
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
                 Op::Max => {
@@ -176,7 +162,6 @@ impl<T: Float + Send + Sync> Value<T> {
                     let count = child_data.iter().filter(|&&v| v == max_val).count();
                     let share = scalar_grad / T::from(count).unwrap();
                     let g = child_data.mapv(|v| if v == max_val { share } else { T::zero() });
-                    drop(inner);
                     accumulate_grad(&children[0], &g)?;
                 }
             }
