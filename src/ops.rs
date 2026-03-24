@@ -1,6 +1,5 @@
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-use ndarray::ArrayD;
 use num_traits::Float;
 
 use crate::inner::Inner;
@@ -14,7 +13,7 @@ pub enum Op<T: Float + Send + Sync> {
     Mul,
     Div,
     Neg,
-    Pow(ArrayD<T>), // stores exponent
+    Pow(T),
     Exp,
     Log,
     Relu,
@@ -48,6 +47,19 @@ impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
     }
 }
 
+fn binop_node<T: Float + Send + Sync>(lhs: Value<T>, rhs: Value<T>, op: Op<T>) -> Value<T> {
+    let req_grad = {
+        let (l, r) = (lhs.lock_inner(), rhs.lock_inner());
+        l.requires_grad || r.requires_grad
+    };
+    Value::from_inner(Inner::from_op(vec![lhs, rhs], op, req_grad))
+}
+
+fn unop_node<T: Float + Send + Sync>(child: Value<T>, op: Op<T>) -> Value<T> {
+    let req_grad = child.lock_inner().requires_grad;
+    Value::from_inner(Inner::from_op(vec![child], op, req_grad))
+}
+
 macro_rules! impl_binop_variants {
     ($trait:ident, $method:ident) => {
         impl<T: Float + Send + Sync> $trait for &Value<T> {
@@ -79,50 +91,22 @@ macro_rules! impl_binop_variants {
 
 impl<T: Float + Send + Sync> Add for Value<T> {
     type Output = Value<T>;
-
-    fn add(self, rhs: Value<T>) -> Value<T> {
-        let (data, req_grad) = {
-            let (l, r) = (self.lock_inner(), rhs.lock_inner());
-            (&l.data + &r.data, l.requires_grad || r.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Add, req_grad))
-    }
+    fn add(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Add) }
 }
 
 impl<T: Float + Send + Sync> Sub for Value<T> {
     type Output = Value<T>;
-
-    fn sub(self, rhs: Value<T>) -> Value<T> {
-        let (data, req_grad) = {
-            let (l, r) = (self.lock_inner(), rhs.lock_inner());
-            (&l.data - &r.data, l.requires_grad || r.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Sub, req_grad))
-    }
+    fn sub(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Sub) }
 }
 
 impl<T: Float + Send + Sync> Mul for Value<T> {
     type Output = Value<T>;
-
-    fn mul(self, rhs: Value<T>) -> Value<T> {
-        let (data, req_grad) = {
-            let (l, r) = (self.lock_inner(), rhs.lock_inner());
-            (&l.data * &r.data, l.requires_grad || r.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Mul, req_grad))
-    }
+    fn mul(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Mul) }
 }
 
 impl<T: Float + Send + Sync> Div for Value<T> {
     type Output = Value<T>;
-
-    fn div(self, rhs: Value<T>) -> Value<T> {
-        let (data, req_grad) = {
-            let (l, r) = (self.lock_inner(), rhs.lock_inner());
-            (&l.data / &r.data, l.requires_grad || r.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self, rhs], Op::Div, req_grad))
-    }
+    fn div(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Div) }
 }
 
 impl_binop_variants!(Add, add);
@@ -132,14 +116,7 @@ impl_binop_variants!(Div, div);
 
 impl<T: Float + Send + Sync> Neg for Value<T> {
     type Output = Value<T>;
-
-    fn neg(self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            (inner.data.mapv(|v| v.neg()), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self], Op::Neg, req_grad))
-    }
+    fn neg(self) -> Value<T> { unop_node(self, Op::Neg) }
 }
 
 impl<T: Float + Send + Sync> Neg for &Value<T> {
@@ -149,105 +126,16 @@ impl<T: Float + Send + Sync> Neg for &Value<T> {
 
 impl<T: Float + Send + Sync> Value<T> {
     pub fn pow(&self, exponent: T) -> Value<T> {
-        let (data, exp_arr, req_grad) = {
-            let inner = self.lock_inner();
-            (
-                inner.data.mapv(|v| v.powf(exponent)),
-                ArrayD::from_elem(inner.data.raw_dim(), exponent),
-                inner.requires_grad,
-            )
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Pow(exp_arr), req_grad))
+        unop_node(self.clone(), Op::Pow(exponent))
     }
 
-    pub fn exp(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            (inner.data.mapv(Float::exp), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Exp, req_grad))
-    }
-
-    pub fn log(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            (inner.data.mapv(Float::ln), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Log, req_grad))
-    }
-
-    pub fn relu(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            let zero = T::zero();
-            (
-                inner.data.mapv(|v| if v > zero { v } else { zero }),
-                inner.requires_grad,
-            )
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Relu, req_grad))
-    }
-
-    pub fn sigmoid(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            let one = T::one();
-            (
-                inner.data.mapv(|v| one / (one + (-v).exp())),
-                inner.requires_grad,
-            )
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Sigmoid, req_grad))
-    }
-
-    pub fn tanh_val(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            (
-                inner.data.mapv(|v| {
-                    let e2x = (v + v).exp();
-                    (e2x - T::one()) / (e2x + T::one())
-                }),
-                inner.requires_grad,
-            )
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Tanh, req_grad))
-    }
-
-    pub fn sum(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            let total = inner.data.iter().copied().fold(T::zero(), |a, b| a + b);
-            (ArrayD::from_elem(ndarray::IxDyn(&[]), total), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Sum, req_grad))
-    }
-
-    pub fn mean(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            let n = T::from(inner.data.len()).unwrap();
-            let total = inner.data.iter().copied().fold(T::zero(), |a, b| a + b);
-            (ArrayD::from_elem(ndarray::IxDyn(&[]), total / n), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Mean, req_grad))
-    }
-
-    pub fn min_val(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            let min = inner.data.iter().copied().fold(T::infinity(), Float::min);
-            (ArrayD::from_elem(ndarray::IxDyn(&[]), min), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Min, req_grad))
-    }
-
-    pub fn max_val(&self) -> Value<T> {
-        let (data, req_grad) = {
-            let inner = self.lock_inner();
-            let max = inner.data.iter().copied().fold(T::neg_infinity(), Float::max);
-            (ArrayD::from_elem(ndarray::IxDyn(&[]), max), inner.requires_grad)
-        };
-        Value::from_inner(Inner::from_op(data, vec![self.clone()], Op::Max, req_grad))
-    }
+    pub fn exp(&self) -> Value<T> { unop_node(self.clone(), Op::Exp) }
+    pub fn log(&self) -> Value<T> { unop_node(self.clone(), Op::Log) }
+    pub fn relu(&self) -> Value<T> { unop_node(self.clone(), Op::Relu) }
+    pub fn sigmoid(&self) -> Value<T> { unop_node(self.clone(), Op::Sigmoid) }
+    pub fn tanh_val(&self) -> Value<T> { unop_node(self.clone(), Op::Tanh) }
+    pub fn sum(&self) -> Value<T> { unop_node(self.clone(), Op::Sum) }
+    pub fn mean(&self) -> Value<T> { unop_node(self.clone(), Op::Mean) }
+    pub fn min_val(&self) -> Value<T> { unop_node(self.clone(), Op::Min) }
+    pub fn max_val(&self) -> Value<T> { unop_node(self.clone(), Op::Max) }
 }

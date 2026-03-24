@@ -57,8 +57,10 @@ impl<T: Float + Send + Sync> Value<T> {
     // -- accessors ----------------------------------------------------------
 
     /// Return a copy of the underlying data array.
+    /// Triggers lazy evaluation if the node has not been evaluated yet.
     pub fn data(&self) -> ArrayD<T> {
-        self.lock_inner().data.clone()
+        self.eval().expect("eval failed in data()");
+        self.lock_inner().data.clone().expect("data missing after eval")
     }
 
     /// Return a copy of the accumulated gradient, if any.
@@ -128,25 +130,39 @@ impl_gradients_tuple!(0, 1, 2, 3, 4, 5);
 impl<T: Float + Send + Sync + fmt::Display + 'static> fmt::Display for Value<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let inner = self.lock_inner();
-        write!(
-            f,
-            "Value(shape={:?}, requires_grad={}, data={})",
-            inner.data.shape(),
-            inner.requires_grad,
-            inner.data,
-        )
+        match &inner.data {
+            Some(data) => write!(
+                f,
+                "Value(shape={:?}, requires_grad={}, data={})",
+                data.shape(),
+                inner.requires_grad,
+                data,
+            ),
+            None => write!(
+                f,
+                "Value(<unevaluated>, requires_grad={})",
+                inner.requires_grad,
+            ),
+        }
     }
 }
 
 impl<T: Float + Send + Sync + fmt::Debug + fmt::Display + 'static> fmt::Debug for Value<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let inner = self.lock_inner();
-        f.debug_struct("Value")
-            .field("shape", &inner.data.shape())
-            .field("data", &inner.data)
-            .field("requires_grad", &inner.requires_grad)
-            .field("has_grad", &inner.grad.is_some())
-            .field("op", &inner.op.as_ref().map(|o| format!("{o:?}")))
-            .finish()
+        match &inner.data {
+            Some(data) => f.debug_struct("Value")
+                .field("shape", &data.shape())
+                .field("data", &data)
+                .field("requires_grad", &inner.requires_grad)
+                .field("has_grad", &inner.grad.is_some())
+                .field("op", &inner.op.as_ref().map(|o| format!("{o:?}")))
+                .finish(),
+            None => f.debug_struct("Value")
+                .field("data", &"<unevaluated>")
+                .field("requires_grad", &inner.requires_grad)
+                .field("op", &inner.op.as_ref().map(|o| format!("{o:?}")))
+                .finish(),
+        }
     }
 }

@@ -1,5 +1,7 @@
 mod backward;
 mod error;
+mod eval;
+mod graph;
 mod inner;
 mod ops;
 mod value;
