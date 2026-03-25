@@ -23,8 +23,8 @@ mod tests {
         let b = Value::scalar(4.0_f64);
         let c = &a + &b;
         let (da, db) = c.gradients((&a, &b))?;
-        assert_eq!(da.unwrap().as_slice().unwrap(), &[1.0]);
-        assert_eq!(db.unwrap().as_slice().unwrap(), &[1.0]);
+        assert_eq!(da.unwrap().data().as_slice().unwrap(), &[1.0]);
+        assert_eq!(db.unwrap().data().as_slice().unwrap(), &[1.0]);
         Ok(())
     }
 
@@ -34,8 +34,8 @@ mod tests {
         let b = Value::scalar(4.0_f64);
         let c = &a * &b;
         let (da, db) = c.gradients((&a, &b))?;
-        assert_eq!(da.unwrap().as_slice().unwrap(), &[4.0]);
-        assert_eq!(db.unwrap().as_slice().unwrap(), &[3.0]);
+        assert_eq!(da.unwrap().data().as_slice().unwrap(), &[4.0]);
+        assert_eq!(db.unwrap().data().as_slice().unwrap(), &[3.0]);
         Ok(())
     }
 
@@ -44,7 +44,7 @@ mod tests {
         let x = Value::scalar(5.0_f64);
         let y = x.pow(2.0);
         y.backward()?;
-        assert!((x.grad().unwrap().first().copied().unwrap() - 10.0).abs() < 1e-10);
+        assert!((x.grad_as_scalar() - 10.0).abs() < 1e-10);
         Ok(())
     }
 
@@ -54,7 +54,7 @@ mod tests {
         let y = x.pow(2.0).exp();
         y.backward()?;
         let expected = 2.0 * 2.0 * (4.0_f64).exp();
-        let got = x.grad().unwrap().first().copied().unwrap();
+        let got = x.grad_as_scalar();
         assert!(
             (got - expected).abs() < 1e-8,
             "expected {expected}, got {got}"
@@ -67,10 +67,8 @@ mod tests {
         let x = Value::scalar(0.0_f64);
         let y = x.sigmoid();
         y.backward()?;
-        let data = y.data().first().copied().unwrap();
-        let grad = x.grad().unwrap().first().copied().unwrap();
-        assert!((data - 0.5).abs() < 1e-10);
-        assert!((grad - 0.25).abs() < 1e-10);
+        assert!((y.as_scalar() - 0.5).abs() < 1e-10);
+        assert!((x.grad_as_scalar() - 0.25).abs() < 1e-10);
         Ok(())
     }
 
@@ -79,12 +77,12 @@ mod tests {
         let x = Value::scalar(3.0_f64);
         let y = x.relu();
         y.backward()?;
-        assert_eq!(x.grad().unwrap().first().copied().unwrap(), 1.0);
+        assert_eq!(x.grad_as_scalar(), 1.0);
 
         let x2 = Value::scalar(-2.0_f64);
         let y2 = x2.relu();
         y2.backward()?;
-        assert_eq!(x2.grad().unwrap().first().copied().unwrap(), 0.0);
+        assert_eq!(x2.grad_as_scalar(), 0.0);
         Ok(())
     }
 
@@ -94,8 +92,8 @@ mod tests {
         let b = Value::scalar(3.0_f64);
         let c = (&a - &b) / &b;
         c.backward()?;
-        let ga = a.grad().unwrap().first().copied().unwrap();
-        let gb = b.grad().unwrap().first().copied().unwrap();
+        let ga = a.grad_as_scalar();
+        let gb = b.grad_as_scalar();
         assert!((ga - 1.0 / 3.0).abs() < 1e-10, "da = {ga}");
         assert!((gb - (-6.0 / 9.0)).abs() < 1e-10, "db = {gb}");
         Ok(())
@@ -106,8 +104,7 @@ mod tests {
         let x = Value::scalar(2.0_f64);
         let y = x.log();
         y.backward()?;
-        let grad = x.grad().unwrap().first().copied().unwrap();
-        assert!((grad - 0.5).abs() < 1e-10);
+        assert!((x.grad_as_scalar() - 0.5).abs() < 1e-10);
         Ok(())
     }
 
@@ -116,7 +113,7 @@ mod tests {
         let x = Value::scalar(3.0_f64);
         let y = -&x;
         y.backward()?;
-        assert_eq!(x.grad().unwrap().first().copied().unwrap(), -1.0);
+        assert_eq!(x.grad_as_scalar(), -1.0);
         Ok(())
     }
 
@@ -125,10 +122,8 @@ mod tests {
         let x = Value::scalar(0.0_f64);
         let y = x.tanh_val();
         y.backward()?;
-        let data = y.data().first().copied().unwrap();
-        let grad = x.grad().unwrap().first().copied().unwrap();
-        assert!(data.abs() < 1e-10);
-        assert!((grad - 1.0).abs() < 1e-10);
+        assert!(y.as_scalar().abs() < 1e-10);
+        assert!((x.grad_as_scalar() - 1.0).abs() < 1e-10);
         Ok(())
     }
 
@@ -138,9 +133,9 @@ mod tests {
         let b = Value::from_array(array![4.0_f64, 5.0].into_dyn());
         let c = (&a * &b).sum();
         c.backward()?;
-        assert_eq!(a.grad().unwrap().as_slice().unwrap(), &[4.0, 5.0]);
-        assert_eq!(b.grad().unwrap().as_slice().unwrap(), &[2.0, 3.0]);
-        assert_eq!(c.data().first().copied().unwrap(), 2.0 * 4.0 + 3.0 * 5.0);
+        assert_eq!(a.grad_data().unwrap().as_slice().unwrap(), &[4.0, 5.0]);
+        assert_eq!(b.grad_data().unwrap().as_slice().unwrap(), &[2.0, 3.0]);
+        assert_eq!(c.as_scalar(), 2.0 * 4.0 + 3.0 * 5.0);
         Ok(())
     }
 
@@ -149,7 +144,7 @@ mod tests {
         let x = Value::from_array(array![1.0_f64, 2.0, 3.0].into_dyn());
         let y = x.sum();
         y.backward()?;
-        assert_eq!(x.grad().unwrap().as_slice().unwrap(), &[1.0, 1.0, 1.0]);
+        assert_eq!(x.grad_data().unwrap().as_slice().unwrap(), &[1.0, 1.0, 1.0]);
         Ok(())
     }
 
@@ -158,7 +153,7 @@ mod tests {
         let x = Value::scalar(5.0_f64);
         let y = x.pow(2.0);
         let dx = y.gradients(&x)?;
-        assert!((dx.unwrap().first().copied().unwrap() - 10.0).abs() < 1e-10);
+        assert!((dx.unwrap().as_scalar() - 10.0).abs() < 1e-10);
         Ok(())
     }
 
@@ -168,8 +163,8 @@ mod tests {
         let b = Value::scalar(3.0_f64);
         let c = (&a - &b) / &b;
         let (da, db) = c.gradients((&a, &b))?;
-        let da = *da.unwrap().first().unwrap();
-        let db = db.unwrap().first().copied().unwrap();
+        let da = da.unwrap().as_scalar();
+        let db = db.unwrap().as_scalar();
         assert!((da - 1.0 / 3.0).abs() < 1e-10);
         assert!((db - (-6.0 / 9.0)).abs() < 1e-10);
         Ok(())
@@ -182,12 +177,12 @@ mod tests {
         let x = Value::scalar(x_val);
         let y = f(&x);
         y.backward().expect("backward failed in numerical_grad_check");
-        let analytic = x.grad().unwrap().first().copied().unwrap();
+        let analytic = x.grad_as_scalar();
 
         let x_plus = Value::scalar(x_val + eps);
         let x_minus = Value::scalar(x_val - eps);
-        let y_plus = f(&x_plus).data().first().copied().unwrap();
-        let y_minus = f(&x_minus).data().first().copied().unwrap();
+        let y_plus = f(&x_plus).as_scalar();
+        let y_minus = f(&x_minus).as_scalar();
         let numerical = (y_plus - y_minus) / (2.0 * eps);
 
         assert!(
@@ -252,8 +247,8 @@ mod tests {
         let loss = diff.pow(2.0).sum() / 4.0;
 
         let (dw, db) = loss.gradients((&w, &b))?;
-        let dw = dw.unwrap().first().copied().unwrap();
-        let db = db.unwrap().first().copied().unwrap();
+        let dw = dw.unwrap().as_scalar();
+        let db = db.unwrap().as_scalar();
 
         // Analytic: loss = sum((w*xi + b - yi)^2)/4
         // At w=0, b=0: pred=[0,0,0,0], diff=[-3,-5,-7,-9]
@@ -272,10 +267,10 @@ mod tests {
     fn test_mean() -> Result<(), GradientError> {
         let x = Value::from_array(array![2.0_f64, 4.0, 6.0].into_dyn());
         let y = x.mean();
-        assert!((y.data().first().copied().unwrap() - 4.0).abs() < 1e-10);
+        assert!((y.as_scalar() - 4.0).abs() < 1e-10);
         y.backward()?;
         // d/dx mean(x) = 1/3 for each element
-        let g = x.grad().unwrap();
+        let g = x.grad_data().unwrap();
         let expected = 1.0 / 3.0;
         for &v in g.as_slice().unwrap() {
             assert!((v - expected).abs() < 1e-10);
@@ -287,10 +282,10 @@ mod tests {
     fn test_min_val() -> Result<(), GradientError> {
         let x = Value::from_array(array![5.0_f64, 2.0, 8.0, 2.0].into_dyn());
         let y = x.min_val();
-        assert!((y.data().first().copied().unwrap() - 2.0).abs() < 1e-10);
+        assert!((y.as_scalar() - 2.0).abs() < 1e-10);
         y.backward()?;
         // gradient distributed equally among the two min elements
-        let g = x.grad().unwrap();
+        let g = x.grad_data().unwrap();
         assert_eq!(g.as_slice().unwrap(), &[0.0, 0.5, 0.0, 0.5]);
         Ok(())
     }
@@ -299,10 +294,10 @@ mod tests {
     fn test_max_val() -> Result<(), GradientError> {
         let x = Value::from_array(array![1.0_f64, 7.0, 3.0].into_dyn());
         let y = x.max_val();
-        assert!((y.data().first().copied().unwrap() - 7.0).abs() < 1e-10);
+        assert!((y.as_scalar() - 7.0).abs() < 1e-10);
         y.backward()?;
         // gradient flows only to the max element
-        let g = x.grad().unwrap();
+        let g = x.grad_data().unwrap();
         assert_eq!(g.as_slice().unwrap(), &[0.0, 1.0, 0.0]);
         Ok(())
     }
@@ -320,11 +315,139 @@ mod tests {
         let loss = diff.pow(2.0).mean();
 
         let (dw, db) = loss.gradients((&w, &b))?;
-        let dw = dw.unwrap().first().copied().unwrap();
-        let db = db.unwrap().first().copied().unwrap();
+        let dw = dw.unwrap().as_scalar();
+        let db = db.unwrap().as_scalar();
 
         assert!((dw - (-35.0)).abs() < 1e-10, "dw = {dw}");
         assert!((db - (-12.0)).abs() < 1e-10, "db = {db}");
+        Ok(())
+    }
+
+    // --- Higher-order derivative tests ---
+
+    #[test]
+    fn test_second_deriv_polynomial() -> Result<(), GradientError> {
+        // y = x^3, dy/dx = 3x^2, d²y/dx² = 6x
+        let x = Value::scalar(2.0_f64);
+        let y = x.pow(3.0);
+        y.backward()?;
+        let dy_dx = x.grad().unwrap();
+        assert!((dy_dx.as_scalar() - 12.0).abs() < 1e-8);
+        dy_dx.backward()?;
+        assert!((x.grad_as_scalar() - 12.0).abs() < 1e-8);
+        let d2y_dx2 = x.grad().unwrap();
+        d2y_dx2.backward()?;
+        assert!((x.grad_as_scalar() - 6.0).abs() < 1e-8);
+        Ok(())
+    }
+
+    #[test]
+    fn test_second_deriv_exp() -> Result<(), GradientError> {
+        // y = exp(x), all derivatives = exp(x)
+        let x = Value::scalar(1.0_f64);
+        let y = x.exp();
+        y.backward()?;
+        let dy_dx = x.grad().unwrap();
+        let e = std::f64::consts::E;
+        assert!((dy_dx.as_scalar() - e).abs() < 1e-8);
+        dy_dx.backward()?;
+        assert!((x.grad_as_scalar() - e).abs() < 1e-8);
+        Ok(())
+    }
+
+    #[test]
+    fn test_second_deriv_composition() -> Result<(), GradientError> {
+        // y = x^2 * exp(x)
+        // dy/dx = 2x*exp(x) + x^2*exp(x) = exp(x)*(x^2 + 2x)
+        // d²y/dx² = exp(x)*(x^2 + 4x + 2)
+        let x = Value::scalar(1.0_f64);
+        let y = x.pow(2.0) * x.exp();
+        y.backward()?;
+        let dy_dx = x.grad().unwrap();
+        let e = std::f64::consts::E;
+        let expected_first = e * (1.0 + 2.0); // exp(1)*(1 + 2) = 3e
+        assert!(
+            (dy_dx.as_scalar() - expected_first).abs() < 1e-8,
+            "first deriv: expected {expected_first}, got {}",
+            dy_dx.as_scalar()
+        );
+        dy_dx.backward()?;
+        let expected_second = e * (1.0 + 4.0 + 2.0); // exp(1)*(1 + 4 + 2) = 7e
+        assert!(
+            (x.grad_as_scalar() - expected_second).abs() < 1e-6,
+            "second deriv: expected {expected_second}, got {}",
+            x.grad_as_scalar()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_gradients_helper() -> Result<(), GradientError> {
+        let a = Value::scalar(3.0_f64);
+        let b = Value::scalar(4.0_f64);
+        let loss = &a * &b + a.pow(2.0);
+        let (da, db) = loss.gradients((&a, &b))?;
+        // dloss/da = b + 2a = 4 + 6 = 10
+        // dloss/db = a = 3
+        assert!((da.unwrap().as_scalar() - 10.0).abs() < 1e-10);
+        assert!((db.unwrap().as_scalar() - 3.0).abs() < 1e-10);
+        Ok(())
+    }
+
+    fn numerical_second_deriv_check<F>(f: F, x_val: f64, eps: f64, tol: f64)
+    where
+        F: Fn(&Value<f64>) -> Value<f64>,
+    {
+        // Compute analytic second derivative
+        let x = Value::scalar(x_val);
+        let y = f(&x);
+        y.backward().expect("first backward failed");
+        let dy_dx = x.grad().unwrap();
+        dy_dx.backward().expect("second backward failed");
+        let analytic = x.grad_as_scalar();
+
+        // Numerical second derivative: f''(x) ≈ (f(x+h) - 2f(x) + f(x-h)) / h²
+        let xp = Value::scalar(x_val + eps);
+        let xm = Value::scalar(x_val - eps);
+        let x0 = Value::scalar(x_val);
+        let fp = f(&xp).as_scalar();
+        let f0 = f(&x0).as_scalar();
+        let fm = f(&xm).as_scalar();
+        let numerical = (fp - 2.0 * f0 + fm) / (eps * eps);
+
+        assert!(
+            (analytic - numerical).abs() < tol,
+            "analytic={analytic}, numerical={numerical}, diff={}",
+            (analytic - numerical).abs()
+        );
+    }
+
+    #[test]
+    fn test_numerical_second_deriv_x_cubed() {
+        numerical_second_deriv_check(|x| x.pow(3.0), 2.0, 1e-4, 1e-4);
+    }
+
+    #[test]
+    fn test_numerical_second_deriv_exp() {
+        numerical_second_deriv_check(|x| x.exp(), 1.0, 1e-4, 1e-4);
+    }
+
+    #[test]
+    fn test_numerical_second_deriv_log() {
+        // d²/dx² ln(x) = -1/x²
+        numerical_second_deriv_check(|x| x.log(), 2.0, 1e-4, 1e-4);
+    }
+
+    #[test]
+    fn test_backward_accumulate() -> Result<(), GradientError> {
+        let x = Value::scalar(2.0_f64);
+        let y1 = x.pow(2.0); // dy1/dx = 2x = 4
+        let y2 = x.pow(3.0); // dy2/dx = 3x^2 = 12
+        y1.backward()?;
+        y2.backward_accumulate()?;
+        // Accumulated: 4 + 12 = 16
+        let g = x.grad_as_scalar();
+        assert!((g - 16.0).abs() < 1e-10, "accumulated grad = {g}");
         Ok(())
     }
 }

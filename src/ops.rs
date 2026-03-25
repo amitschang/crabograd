@@ -48,7 +48,9 @@ impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
 }
 
 fn binop_node<T: Float + Send + Sync>(lhs: Value<T>, rhs: Value<T>, op: Op<T>) -> Value<T> {
-    let req_grad = {
+    let req_grad = if lhs.ptr() == rhs.ptr() {
+        lhs.lock_inner().requires_grad
+    } else {
         let (l, r) = (lhs.lock_inner(), rhs.lock_inner());
         l.requires_grad || r.requires_grad
     };

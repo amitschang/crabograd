@@ -6,7 +6,7 @@ use crate::value::Value;
 
 pub(crate) struct Inner<T: Float + Send + Sync> {
     pub data: Option<ArrayD<T>>,
-    pub grad: Option<ArrayD<T>>,
+    pub grad: Option<Value<T>>,
     pub children: Vec<Value<T>>,
     pub op: Option<Op<T>>,
     pub requires_grad: bool,
