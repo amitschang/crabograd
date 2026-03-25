@@ -140,6 +140,7 @@ mod tests {
         c.backward()?;
         assert_eq!(a.grad().unwrap().as_slice().unwrap(), &[4.0, 5.0]);
         assert_eq!(b.grad().unwrap().as_slice().unwrap(), &[2.0, 3.0]);
+        assert_eq!(c.data().first().copied().unwrap(), 2.0 * 4.0 + 3.0 * 5.0);
         Ok(())
     }
 
