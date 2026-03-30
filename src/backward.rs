@@ -1,12 +1,12 @@
-use ndarray::ArrayD;
 use num_traits::Float;
 
+use crate::backend::Backend;
 use crate::error::GradientError;
 use crate::graph::topo_sort;
 use crate::ops::Op;
 use crate::value::Value;
 
-impl<T: Float + Send + Sync> Value<T> {
+impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
     /// Run reverse-mode automatic differentiation from this (scalar) value.
     ///
     /// Zeros all gradients in the graph first (clean slate), then propagates
@@ -38,19 +38,20 @@ impl<T: Float + Send + Sync> Value<T> {
     }
 
     /// Shared backward implementation: seed the root and propagate gradients.
-    fn backward_pass(&self, topo: &[Value<T>]) -> Result<(), GradientError> {
+    fn backward_pass(&self, topo: &[Value<T, B>]) -> Result<(), GradientError> {
 
         // Seed: d(self)/d(self) = 1
         {
             let mut root = self.lock_inner();
             let data = root.data.as_ref()
                 .ok_or_else(|| GradientError::new("root node has no data after eval"))?;
-            if data.ndim() != 0 {
+            let shape = B::shape(data);
+            if !shape.is_empty() {
                 return Err(GradientError::new(
                     "backward() requires a scalar root; call .sum() or .mean() first",
                 ));
             }
-            root.grad = Some(Value::from_array(ArrayD::from_elem(data.raw_dim(), T::one())).no_grad());
+            root.grad = Some(Value::from_backend_array(B::full(shape, T::one())).no_grad());
         }
 
         // Walk in reverse topological order
@@ -69,9 +70,7 @@ impl<T: Float + Send + Sync> Value<T> {
                 };
 
                 // Extract what we need before dropping the lock.
-                // For ops that need evaluated data for constant masks, we
-                // read it here. For graph-traced ops, we use child Values.
-                let tag = op_to_tag(op, &inner);
+                let tag = op_to_tag::<T, B>(op, &inner);
                 let children = inner.children.clone();
 
                 (grad, tag, children)
@@ -80,66 +79,66 @@ impl<T: Float + Send + Sync> Value<T> {
 
             match op_tag {
                 OpTag::Add => {
-                    accumulate_grad(&children[0], grad.clone())?;
-                    accumulate_grad(&children[1], grad)?;
+                    accumulate_grad::<T, B>(&children[0], grad.clone())?;
+                    accumulate_grad::<T, B>(&children[1], grad)?;
                 }
                 OpTag::Sub => {
-                    accumulate_grad(&children[0], grad.clone())?;
-                    accumulate_grad(&children[1], -&grad)?;
+                    accumulate_grad::<T, B>(&children[0], grad.clone())?;
+                    accumulate_grad::<T, B>(&children[1], -&grad)?;
                 }
                 OpTag::Mul => {
-                    accumulate_grad(&children[0], &grad * &children[1])?;
-                    accumulate_grad(&children[1], &grad * &children[0])?;
+                    accumulate_grad::<T, B>(&children[0], &grad * &children[1])?;
+                    accumulate_grad::<T, B>(&children[1], &grad * &children[0])?;
                 }
                 OpTag::Div => {
                     // d/dx (x/y) = 1/y,  d/dy (x/y) = -x/y²
-                    accumulate_grad(&children[0], &grad / &children[1])?;
-                    accumulate_grad(&children[1],
+                    accumulate_grad::<T, B>(&children[0], &grad / &children[1])?;
+                    accumulate_grad::<T, B>(&children[1],
                         -(&grad * &children[0]) / children[1].pow(T::from(2.0).unwrap()))?;
                 }
                 OpTag::Neg => {
-                    accumulate_grad(&children[0], -&grad)?;
+                    accumulate_grad::<T, B>(&children[0], -&grad)?;
                 }
                 OpTag::Pow(e) => {
                     // d/dx (x^n) = n * x^(n-1)
                     let one = T::one();
-                    let n = Value::scalar(e).no_grad();
+                    let n = Value::<T, B>::scalar_on(e).no_grad();
                     let g = &grad * &n * children[0].pow(e - one);
-                    accumulate_grad(&children[0], g)?;
+                    accumulate_grad::<T, B>(&children[0], g)?;
                 }
                 OpTag::Exp => {
                     // d/dx exp(x) = exp(x) = output
-                    accumulate_grad(&children[0], &grad * node)?;
+                    accumulate_grad::<T, B>(&children[0], &grad * node)?;
                 }
                 OpTag::Log => {
                     // d/dx ln(x) = 1/x
-                    accumulate_grad(&children[0], &grad / &children[0])?;
+                    accumulate_grad::<T, B>(&children[0], &grad / &children[0])?;
                 }
                 OpTag::Relu(mask) => {
-                    let mask_val = Value::from_array(mask).no_grad();
-                    accumulate_grad(&children[0], &grad * &mask_val)?;
+                    let mask_val = Value::<T, B>::from_backend_array(mask).no_grad();
+                    accumulate_grad::<T, B>(&children[0], &grad * &mask_val)?;
                 }
                 OpTag::Sigmoid => {
                     // σ'(x) = σ(x) · (1 - σ(x))
-                    let one = Value::scalar(T::one()).no_grad();
-                    accumulate_grad(&children[0], &grad * node * (one - node))?;
+                    let one = Value::<T, B>::scalar_on(T::one()).no_grad();
+                    accumulate_grad::<T, B>(&children[0], &grad * node * (one - node))?;
                 }
                 OpTag::Tanh => {
                     // tanh'(x) = 1 - tanh²(x)
-                    let one = Value::scalar(T::one()).no_grad();
-                    accumulate_grad(&children[0], &grad * (one - node * node))?;
+                    let one = Value::<T, B>::scalar_on(T::one()).no_grad();
+                    accumulate_grad::<T, B>(&children[0], &grad * (one - node * node))?;
                 }
                 OpTag::Sum(child_shape) => {
-                    let ones = Value::from_array(ArrayD::from_elem(child_shape, T::one())).no_grad();
-                    accumulate_grad(&children[0], &grad * ones)?;
+                    let ones = Value::<T, B>::from_backend_array(B::full(&child_shape, T::one())).no_grad();
+                    accumulate_grad::<T, B>(&children[0], &grad * ones)?;
                 }
                 OpTag::Mean(child_shape, n) => {
-                    let scale = Value::from_array(ArrayD::from_elem(child_shape, T::one() / n)).no_grad();
-                    accumulate_grad(&children[0], &grad * scale)?;
+                    let scale = Value::<T, B>::from_backend_array(B::full(&child_shape, T::one() / n)).no_grad();
+                    accumulate_grad::<T, B>(&children[0], &grad * scale)?;
                 }
                 OpTag::Min(mask) | OpTag::Max(mask) => {
-                    let mask_val = Value::from_array(mask).no_grad();
-                    accumulate_grad(&children[0], &grad * mask_val)?;
+                    let mask_val = Value::<T, B>::from_backend_array(mask).no_grad();
+                    accumulate_grad::<T, B>(&children[0], &grad * mask_val)?;
                 }
             }
         }
@@ -150,7 +149,7 @@ impl<T: Float + Send + Sync> Value<T> {
 
 /// Lightweight enum that carries the data extracted under the lock, so we can
 /// drop the lock before performing Value operations.
-enum OpTag<T: Float + Send + Sync> {
+enum OpTag<T: Float + Send + Sync, B: Backend<T>> {
     Add,
     Sub,
     Mul,
@@ -159,18 +158,18 @@ enum OpTag<T: Float + Send + Sync> {
     Pow(T),
     Exp,
     Log,
-    Relu(ArrayD<T>),
+    Relu(B::Array),
     Sigmoid,
     Tanh,
-    Sum(ndarray::IxDyn),
-    Mean(ndarray::IxDyn, T),
-    Min(ArrayD<T>),
-    Max(ArrayD<T>),
+    Sum(Vec<usize>),
+    Mean(Vec<usize>, T),
+    Min(B::Array),
+    Max(B::Array),
 }
 
 /// Convert Op + Inner data into an OpTag that carries any constant data needed
 /// for the backward pass, so we can drop the lock on Inner.
-fn op_to_tag<T: Float + Send + Sync>(op: &Op<T>, inner: &crate::inner::Inner<T>) -> OpTag<T> {
+fn op_to_tag<T: Float + Send + Sync, B: Backend<T>>(op: &Op<T>, inner: &crate::inner::Inner<T, B>) -> OpTag<T, B> {
     match op {
         Op::Add => OpTag::Add,
         Op::Sub => OpTag::Sub,
@@ -182,36 +181,30 @@ fn op_to_tag<T: Float + Send + Sync>(op: &Op<T>, inner: &crate::inner::Inner<T>)
         Op::Log => OpTag::Log,
         Op::Relu => {
             let base = inner.children[0].lock_inner().data.clone().unwrap();
-            let zero = T::zero();
-            let one = T::one();
-            OpTag::Relu(base.mapv(|v| if v > zero { one } else { zero }))
+            OpTag::Relu(B::relu_mask(&base))
         }
         Op::Sigmoid => OpTag::Sigmoid,
         Op::Tanh => OpTag::Tanh,
         Op::Sum => {
-            let child_shape = inner.children[0].lock_inner().data.as_ref().unwrap().raw_dim();
-            OpTag::Sum(child_shape)
+            let child_data = inner.children[0].lock_inner().data.as_ref().unwrap().clone();
+            OpTag::Sum(B::shape(&child_data).to_vec())
         }
         Op::Mean => {
-            let child_data = inner.children[0].lock_inner().data.clone().unwrap();
-            let n = T::from(child_data.len()).unwrap();
-            OpTag::Mean(child_data.raw_dim(), n)
+            let child_data = inner.children[0].lock_inner().data.as_ref().unwrap().clone();
+            let n = T::from(B::len(&child_data)).unwrap();
+            OpTag::Mean(B::shape(&child_data).to_vec(), n)
         }
         Op::Min => {
             let child_data = inner.children[0].lock_inner().data.clone().unwrap();
             let data = inner.data.as_ref().unwrap();
-            let min_val = data.first().copied().unwrap();
-            let count = child_data.iter().filter(|&&v| v == min_val).count();
-            let share = T::one() / T::from(count).unwrap();
-            OpTag::Min(child_data.mapv(|v| if v == min_val { share } else { T::zero() }))
+            let min_val = B::first(data);
+            OpTag::Min(B::min_mask(&child_data, min_val))
         }
         Op::Max => {
             let child_data = inner.children[0].lock_inner().data.clone().unwrap();
             let data = inner.data.as_ref().unwrap();
-            let max_val = data.first().copied().unwrap();
-            let count = child_data.iter().filter(|&&v| v == max_val).count();
-            let share = T::one() / T::from(count).unwrap();
-            OpTag::Max(child_data.mapv(|v| if v == max_val { share } else { T::zero() }))
+            let max_val = B::first(data);
+            OpTag::Max(B::max_mask(&child_data, max_val))
         }
     }
 }
@@ -219,7 +212,7 @@ fn op_to_tag<T: Float + Send + Sync>(op: &Op<T>, inner: &crate::inner::Inner<T>)
 /// Accumulate gradient into a node (add to existing, or set if first time).
 /// If the gradient was broadcast during the forward pass (e.g. scalar + array),
 /// reduce it back to the node's data shape by summing over broadcast dimensions.
-fn accumulate_grad<T: Float + Send + Sync>(node: &Value<T>, grad: Value<T>) -> Result<(), GradientError> {
+fn accumulate_grad<T: Float + Send + Sync, B: Backend<T>>(node: &Value<T, B>, grad: Value<T, B>) -> Result<(), GradientError> {
     let inner = node.lock_inner();
     if !inner.requires_grad {
         return Ok(());
@@ -227,17 +220,16 @@ fn accumulate_grad<T: Float + Send + Sync>(node: &Value<T>, grad: Value<T>) -> R
 
     // Reduce broadcast dimensions: evaluate the grad to get its shape,
     // compare with the node's data shape, and reduce if necessary.
-    let target_shape = inner.data.as_ref()
-        .ok_or_else(|| GradientError::new("node has no data during gradient accumulation"))?
-        .shape()
-        .to_vec();
+    let node_data = inner.data.as_ref()
+        .ok_or_else(|| GradientError::new("node has no data during gradient accumulation"))?;
+    let target_shape = B::shape(node_data).to_vec();
     drop(inner);
 
-    let grad_data = grad.data();
-    let reduced = if grad_data.shape() == target_shape.as_slice() {
+    let grad_nd = grad.data();
+    let reduced = if grad_nd.shape() == target_shape.as_slice() {
         grad
     } else {
-        Value::from_array(reduce_to_shape(&grad_data, &target_shape)).no_grad()
+        Value::<T, B>::from_backend_array(B::reduce_to_shape(&B::from_ndarray(grad_nd), &target_shape)).no_grad()
     };
 
     let mut inner = node.lock_inner();
@@ -251,37 +243,4 @@ fn accumulate_grad<T: Float + Send + Sync>(node: &Value<T>, grad: Value<T>) -> R
         }
     }
     Ok(())
-}
-
-/// Sum `grad` along any axes that were broadcast to go from `target_shape` to
-/// `grad.shape()`. Handles both leading-dimension broadcasts (e.g. [] → [4])
-/// and per-axis broadcasts (e.g. [1,3] → [2,3]).
-fn reduce_to_shape<T: Float + Send + Sync>(grad: &ArrayD<T>, target_shape: &[usize]) -> ArrayD<T> {
-    let grad_shape = grad.shape();
-    if grad_shape == target_shape {
-        return grad.clone();
-    }
-
-    // Scalar target: just sum everything
-    if target_shape.is_empty() {
-        let total = grad.iter().copied().fold(T::zero(), |a, b| a + b);
-        return ArrayD::from_elem(ndarray::IxDyn(&[]), total);
-    }
-
-    let mut result = grad.clone();
-
-    // Sum over leading axes that don't exist in target
-    let extra = result.ndim() - target_shape.len();
-    for _ in 0..extra {
-        result = result.sum_axis(ndarray::Axis(0));
-    }
-
-    // Sum over axes where target has size 1 but grad doesn't
-    for (ax, &tgt) in target_shape.iter().enumerate() {
-        if tgt == 1 && result.shape()[ax] != 1 {
-            result = result.sum_axis(ndarray::Axis(ax)).insert_axis(ndarray::Axis(ax));
-        }
-    }
-
-    result
 }

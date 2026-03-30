@@ -1,19 +1,19 @@
-use ndarray::ArrayD;
 use num_traits::Float;
 
+use crate::backend::Backend;
 use crate::ops::Op;
 use crate::value::Value;
 
-pub(crate) struct Inner<T: Float + Send + Sync> {
-    pub data: Option<ArrayD<T>>,
-    pub grad: Option<Value<T>>,
-    pub children: Vec<Value<T>>,
+pub(crate) struct Inner<T: Float + Send + Sync, B: Backend<T>> {
+    pub data: Option<B::Array>,
+    pub grad: Option<Value<T, B>>,
+    pub children: Vec<Value<T, B>>,
     pub op: Option<Op<T>>,
     pub requires_grad: bool,
 }
 
-impl<T: Float + Send + Sync> Inner<T> {
-    pub fn new(data: ArrayD<T>, requires_grad: bool) -> Self {
+impl<T: Float + Send + Sync, B: Backend<T>> Inner<T, B> {
+    pub fn new(data: B::Array, requires_grad: bool) -> Self {
         Inner {
             data: Some(data),
             grad: None,
@@ -24,7 +24,7 @@ impl<T: Float + Send + Sync> Inner<T> {
     }
 
     pub fn from_op(
-        children: Vec<Value<T>>,
+        children: Vec<Value<T, B>>,
         op: Op<T>,
         requires_grad: bool,
     ) -> Self {

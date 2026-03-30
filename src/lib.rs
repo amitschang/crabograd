@@ -102,6 +102,7 @@
 //! # }
 //! ```
 
+pub mod backend;
 mod backward;
 mod error;
 mod eval;
@@ -110,6 +111,7 @@ mod inner;
 mod ops;
 mod value;
 
+pub use backend::{Backend, NdarrayBackend};
 pub use error::GradientError;
 pub use value::{Gradients, Value};
 

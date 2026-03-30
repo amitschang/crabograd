@@ -2,6 +2,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use num_traits::Float;
 
+use crate::backend::Backend;
 use crate::inner::Inner;
 use crate::value::Value;
 
@@ -47,7 +48,7 @@ impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
     }
 }
 
-fn binop_node<T: Float + Send + Sync>(lhs: Value<T>, rhs: Value<T>, op: Op<T>) -> Value<T> {
+fn binop_node<T: Float + Send + Sync, B: Backend<T>>(lhs: Value<T, B>, rhs: Value<T, B>, op: Op<T>) -> Value<T, B> {
     let req_grad = if lhs.ptr() == rhs.ptr() {
         lhs.lock_inner().requires_grad
     } else {
@@ -57,58 +58,58 @@ fn binop_node<T: Float + Send + Sync>(lhs: Value<T>, rhs: Value<T>, op: Op<T>) -
     Value::from_inner(Inner::from_op(vec![lhs, rhs], op, req_grad))
 }
 
-fn unop_node<T: Float + Send + Sync>(child: Value<T>, op: Op<T>) -> Value<T> {
+fn unop_node<T: Float + Send + Sync, B: Backend<T>>(child: Value<T, B>, op: Op<T>) -> Value<T, B> {
     let req_grad = child.lock_inner().requires_grad;
     Value::from_inner(Inner::from_op(vec![child], op, req_grad))
 }
 
 macro_rules! impl_binop_variants {
     ($trait:ident, $method:ident) => {
-        impl<T: Float + Send + Sync> $trait for &Value<T> {
-            type Output = Value<T>;
-            fn $method(self, rhs: &Value<T>) -> Value<T> { self.clone().$method(rhs.clone()) }
+        impl<T: Float + Send + Sync, B: Backend<T>> $trait for &Value<T, B> {
+            type Output = Value<T, B>;
+            fn $method(self, rhs: &Value<T, B>) -> Value<T, B> { self.clone().$method(rhs.clone()) }
         }
 
-        impl<T: Float + Send + Sync> $trait<&Value<T>> for Value<T> {
-            type Output = Value<T>;
-            fn $method(self, rhs: &Value<T>) -> Value<T> { self.$method(rhs.clone()) }
+        impl<T: Float + Send + Sync, B: Backend<T>> $trait<&Value<T, B>> for Value<T, B> {
+            type Output = Value<T, B>;
+            fn $method(self, rhs: &Value<T, B>) -> Value<T, B> { self.$method(rhs.clone()) }
         }
 
-        impl<T: Float + Send + Sync> $trait<Value<T>> for &Value<T> {
-            type Output = Value<T>;
-            fn $method(self, rhs: Value<T>) -> Value<T> { self.clone().$method(rhs) }
+        impl<T: Float + Send + Sync, B: Backend<T>> $trait<Value<T, B>> for &Value<T, B> {
+            type Output = Value<T, B>;
+            fn $method(self, rhs: Value<T, B>) -> Value<T, B> { self.clone().$method(rhs) }
         }
 
-        impl<T: Float + Send + Sync> $trait<T> for Value<T> {
-            type Output = Value<T>;
-            fn $method(self, rhs: T) -> Value<T> { self.$method(Value::scalar(rhs)) }
+        impl<T: Float + Send + Sync, B: Backend<T>> $trait<T> for Value<T, B> {
+            type Output = Value<T, B>;
+            fn $method(self, rhs: T) -> Value<T, B> { self.$method(Value::<T, B>::scalar_on(rhs)) }
         }
 
-        impl<T: Float + Send + Sync> $trait<T> for &Value<T> {
-            type Output = Value<T>;
-            fn $method(self, rhs: T) -> Value<T> { self.clone().$method(rhs) }
+        impl<T: Float + Send + Sync, B: Backend<T>> $trait<T> for &Value<T, B> {
+            type Output = Value<T, B>;
+            fn $method(self, rhs: T) -> Value<T, B> { self.clone().$method(rhs) }
         }
     };
 }
 
-impl<T: Float + Send + Sync> Add for Value<T> {
-    type Output = Value<T>;
-    fn add(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Add) }
+impl<T: Float + Send + Sync, B: Backend<T>> Add for Value<T, B> {
+    type Output = Value<T, B>;
+    fn add(self, rhs: Value<T, B>) -> Value<T, B> { binop_node(self, rhs, Op::Add) }
 }
 
-impl<T: Float + Send + Sync> Sub for Value<T> {
-    type Output = Value<T>;
-    fn sub(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Sub) }
+impl<T: Float + Send + Sync, B: Backend<T>> Sub for Value<T, B> {
+    type Output = Value<T, B>;
+    fn sub(self, rhs: Value<T, B>) -> Value<T, B> { binop_node(self, rhs, Op::Sub) }
 }
 
-impl<T: Float + Send + Sync> Mul for Value<T> {
-    type Output = Value<T>;
-    fn mul(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Mul) }
+impl<T: Float + Send + Sync, B: Backend<T>> Mul for Value<T, B> {
+    type Output = Value<T, B>;
+    fn mul(self, rhs: Value<T, B>) -> Value<T, B> { binop_node(self, rhs, Op::Mul) }
 }
 
-impl<T: Float + Send + Sync> Div for Value<T> {
-    type Output = Value<T>;
-    fn div(self, rhs: Value<T>) -> Value<T> { binop_node(self, rhs, Op::Div) }
+impl<T: Float + Send + Sync, B: Backend<T>> Div for Value<T, B> {
+    type Output = Value<T, B>;
+    fn div(self, rhs: Value<T, B>) -> Value<T, B> { binop_node(self, rhs, Op::Div) }
 }
 
 impl_binop_variants!(Add, add);
@@ -116,28 +117,28 @@ impl_binop_variants!(Sub, sub);
 impl_binop_variants!(Mul, mul);
 impl_binop_variants!(Div, div);
 
-impl<T: Float + Send + Sync> Neg for Value<T> {
-    type Output = Value<T>;
-    fn neg(self) -> Value<T> { unop_node(self, Op::Neg) }
+impl<T: Float + Send + Sync, B: Backend<T>> Neg for Value<T, B> {
+    type Output = Value<T, B>;
+    fn neg(self) -> Value<T, B> { unop_node(self, Op::Neg) }
 }
 
-impl<T: Float + Send + Sync> Neg for &Value<T> {
-    type Output = Value<T>;
-    fn neg(self) -> Value<T> { -(self.clone()) }
+impl<T: Float + Send + Sync, B: Backend<T>> Neg for &Value<T, B> {
+    type Output = Value<T, B>;
+    fn neg(self) -> Value<T, B> { -(self.clone()) }
 }
 
-impl<T: Float + Send + Sync> Value<T> {
-    pub fn pow(&self, exponent: T) -> Value<T> {
+impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
+    pub fn pow(&self, exponent: T) -> Value<T, B> {
         unop_node(self.clone(), Op::Pow(exponent))
     }
 
-    pub fn exp(&self) -> Value<T> { unop_node(self.clone(), Op::Exp) }
-    pub fn log(&self) -> Value<T> { unop_node(self.clone(), Op::Log) }
-    pub fn relu(&self) -> Value<T> { unop_node(self.clone(), Op::Relu) }
-    pub fn sigmoid(&self) -> Value<T> { unop_node(self.clone(), Op::Sigmoid) }
-    pub fn tanh_val(&self) -> Value<T> { unop_node(self.clone(), Op::Tanh) }
-    pub fn sum(&self) -> Value<T> { unop_node(self.clone(), Op::Sum) }
-    pub fn mean(&self) -> Value<T> { unop_node(self.clone(), Op::Mean) }
-    pub fn min_val(&self) -> Value<T> { unop_node(self.clone(), Op::Min) }
-    pub fn max_val(&self) -> Value<T> { unop_node(self.clone(), Op::Max) }
+    pub fn exp(&self) -> Value<T, B> { unop_node(self.clone(), Op::Exp) }
+    pub fn log(&self) -> Value<T, B> { unop_node(self.clone(), Op::Log) }
+    pub fn relu(&self) -> Value<T, B> { unop_node(self.clone(), Op::Relu) }
+    pub fn sigmoid(&self) -> Value<T, B> { unop_node(self.clone(), Op::Sigmoid) }
+    pub fn tanh_val(&self) -> Value<T, B> { unop_node(self.clone(), Op::Tanh) }
+    pub fn sum(&self) -> Value<T, B> { unop_node(self.clone(), Op::Sum) }
+    pub fn mean(&self) -> Value<T, B> { unop_node(self.clone(), Op::Mean) }
+    pub fn min_val(&self) -> Value<T, B> { unop_node(self.clone(), Op::Min) }
+    pub fn max_val(&self) -> Value<T, B> { unop_node(self.clone(), Op::Max) }
 }

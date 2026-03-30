@@ -1,12 +1,12 @@
-use ndarray::ArrayD;
 use num_traits::Float;
 
+use crate::backend::Backend;
 use crate::error::GradientError;
 use crate::graph::topo_sort;
 use crate::ops::Op;
 use crate::value::Value;
 
-impl<T: Float + Send + Sync> Value<T> {
+impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
     /// Evaluate the forward pass for this node and all its dependencies.
     ///
     /// Nodes that already have data (leaves, or previously evaluated nodes)
@@ -23,79 +23,69 @@ impl<T: Float + Send + Sync> Value<T> {
             let children = inner.children.clone();
             let data = match op {
                 Op::Add => {
-                    let ld = child_data(&children[0])?;
-                    let rd = child_data(&children[1])?;
-                    &ld + &rd
+                    let ld = child_data::<T, B>(&children[0])?;
+                    let rd = child_data::<T, B>(&children[1])?;
+                    B::add(&ld, &rd)
                 }
                 Op::Sub => {
-                    let ld = child_data(&children[0])?;
-                    let rd = child_data(&children[1])?;
-                    &ld - &rd
+                    let ld = child_data::<T, B>(&children[0])?;
+                    let rd = child_data::<T, B>(&children[1])?;
+                    B::sub(&ld, &rd)
                 }
                 Op::Mul => {
-                    let ld = child_data(&children[0])?;
-                    let rd = child_data(&children[1])?;
-                    &ld * &rd
+                    let ld = child_data::<T, B>(&children[0])?;
+                    let rd = child_data::<T, B>(&children[1])?;
+                    B::mul(&ld, &rd)
                 }
                 Op::Div => {
-                    let ld = child_data(&children[0])?;
-                    let rd = child_data(&children[1])?;
-                    &ld / &rd
+                    let ld = child_data::<T, B>(&children[0])?;
+                    let rd = child_data::<T, B>(&children[1])?;
+                    B::div(&ld, &rd)
                 }
                 Op::Neg => {
-                    let d = child_data(&children[0])?;
-                    d.mapv(|v| v.neg())
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::neg(&d)
                 }
                 Op::Pow(exponent) => {
                     let e = *exponent;
-                    let d = child_data(&children[0])?;
-                    d.mapv(|v| v.powf(e))
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::pow(&d, e)
                 }
                 Op::Exp => {
-                    let d = child_data(&children[0])?;
-                    d.mapv(Float::exp)
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::exp(&d)
                 }
                 Op::Log => {
-                    let d = child_data(&children[0])?;
-                    d.mapv(Float::ln)
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::ln(&d)
                 }
                 Op::Relu => {
-                    let zero = T::zero();
-                    let d = child_data(&children[0])?;
-                    d.mapv(|v| if v > zero { v } else { zero })
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::relu(&d)
                 }
                 Op::Sigmoid => {
-                    let one = T::one();
-                    let d = child_data(&children[0])?;
-                    d.mapv(|v| one / (one + (-v).exp()))
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::sigmoid(&d)
                 }
                 Op::Tanh => {
-                    let d = child_data(&children[0])?;
-                    d.mapv(|v| {
-                        let e2x = (v + v).exp();
-                        (e2x - T::one()) / (e2x + T::one())
-                    })
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::tanh(&d)
                 }
                 Op::Sum => {
-                    let d = child_data(&children[0])?;
-                    let total = d.iter().copied().fold(T::zero(), |a, b| a + b);
-                    ArrayD::from_elem(ndarray::IxDyn(&[]), total)
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::sum(&d)
                 }
                 Op::Mean => {
-                    let d = child_data(&children[0])?;
-                    let n = T::from(d.len()).unwrap();
-                    let total = d.iter().copied().fold(T::zero(), |a, b| a + b);
-                    ArrayD::from_elem(ndarray::IxDyn(&[]), total / n)
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::mean(&d)
                 }
                 Op::Min => {
-                    let d = child_data(&children[0])?;
-                    let min = d.iter().copied().fold(T::infinity(), Float::min);
-                    ArrayD::from_elem(ndarray::IxDyn(&[]), min)
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::min(&d)
                 }
                 Op::Max => {
-                    let d = child_data(&children[0])?;
-                    let max = d.iter().copied().fold(T::neg_infinity(), Float::max);
-                    ArrayD::from_elem(ndarray::IxDyn(&[]), max)
+                    let d = child_data::<T, B>(&children[0])?;
+                    B::max(&d)
                 }
             };
             drop(inner);
@@ -106,7 +96,7 @@ impl<T: Float + Send + Sync> Value<T> {
     }
 }
 
-fn child_data<T: Float + Send + Sync>(node: &Value<T>) -> Result<ArrayD<T>, GradientError> {
+fn child_data<T: Float + Send + Sync, B: Backend<T>>(node: &Value<T, B>) -> Result<B::Array, GradientError> {
     node.lock_inner()
         .data
         .clone()
