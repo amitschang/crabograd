@@ -3,6 +3,13 @@ name = "crabograd"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+gpu = ["dep:cubecl"]
+gpu-wgpu = ["gpu", "cubecl/wgpu"]
+gpu-cuda = ["gpu", "cubecl/cuda"]
+
 [dependencies]
 ndarray = "0.16"
 num-traits = "0.2"
+cubecl = { version = "0.9", default-features = false, optional = true }

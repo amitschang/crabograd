@@ -111,9 +111,18 @@ mod inner;
 mod ops;
 mod value;
 
+#[cfg(feature = "gpu")]
+pub mod cubecl_backend;
+
 pub use backend::{Backend, NdarrayBackend};
 pub use error::GradientError;
 pub use value::{Gradients, Value};
+
+#[cfg(feature = "gpu")]
+pub use cubecl_backend::CubeclBackend;
+
+#[cfg(feature = "gpu-wgpu")]
+pub use cubecl_backend::WgpuBackend;
 
 #[cfg(test)]
 mod tests {
