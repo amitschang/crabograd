@@ -30,12 +30,14 @@ impl<T: Float + Send + Sync> Value<T> {
 
     /// Create a scalar (0-dimensional) leaf value. Tracks gradients by default.
     pub fn scalar(val: T) -> Self {
-        Value(Arc::new(Mutex::new(Inner::new(NdarrayBackend::scalar(val), true))))
+        let b = NdarrayBackend;
+        Value(Arc::new(Mutex::new(Inner::new(b.scalar(val), true, b))))
     }
 
     /// Create a leaf value from an existing ndarray. Tracks gradients by default.
     pub fn from_array(arr: ArrayD<T>) -> Self {
-        Value(Arc::new(Mutex::new(Inner::new(NdarrayBackend::from_ndarray(arr), true))))
+        let b = NdarrayBackend;
+        Value(Arc::new(Mutex::new(Inner::new(b.from_ndarray(arr), true, b))))
     }
 }
 
@@ -43,13 +45,15 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
     // -- constructors (backend-generic) -------------------------------------
 
     /// Create a scalar (0-dimensional) leaf value on the given backend.
-    pub fn scalar_on(val: T) -> Self {
-        Value(Arc::new(Mutex::new(Inner::new(B::scalar(val), true))))
+    pub fn scalar_on(backend: &B, val: T) -> Self {
+        let data = backend.scalar(val);
+        Value(Arc::new(Mutex::new(Inner::new(data, true, backend.clone()))))
     }
 
     /// Create a leaf value from an existing ndarray on the given backend.
-    pub fn from_array_on(arr: ArrayD<T>) -> Self {
-        Value(Arc::new(Mutex::new(Inner::new(B::from_ndarray(arr), true))))
+    pub fn from_array_on(backend: &B, arr: ArrayD<T>) -> Self {
+        let data = backend.from_ndarray(arr);
+        Value(Arc::new(Mutex::new(Inner::new(data, true, backend.clone()))))
     }
 
     /// Disable gradient tracking for this value.
@@ -64,8 +68,13 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
         Value(Arc::new(Mutex::new(inner)))
     }
 
-    pub(crate) fn from_backend_array(arr: B::Array) -> Self {
-        Value(Arc::new(Mutex::new(Inner::new(arr, true))))
+    pub(crate) fn from_backend_array(arr: B::Array, backend: B) -> Self {
+        Value(Arc::new(Mutex::new(Inner::new(arr, true, backend))))
+    }
+
+    /// Get a clone of the backend from this value.
+    pub(crate) fn backend(&self) -> B {
+        self.lock_inner().backend.clone()
     }
 
     pub(crate) fn lock_inner(&self) -> MutexGuard<'_, Inner<T, B>> {

@@ -13,13 +13,13 @@ pub trait Backend<T: Float + Send + Sync>: Clone + Send + Sync {
     // -- constructors -------------------------------------------------------
 
     /// Create a 0-d (scalar) array holding `val`.
-    fn scalar(val: T) -> Self::Array;
+    fn scalar(&self, val: T) -> Self::Array;
 
     /// Create an array from an existing `ndarray`.
-    fn from_ndarray(arr: ArrayD<T>) -> Self::Array;
+    fn from_ndarray(&self, arr: ArrayD<T>) -> Self::Array;
 
     /// Create an array filled with `val` in the given shape.
-    fn full(shape: &[usize], val: T) -> Self::Array;
+    fn full(&self, shape: &[usize], val: T) -> Self::Array;
 
     // -- accessors ----------------------------------------------------------
 
@@ -41,41 +41,41 @@ pub trait Backend<T: Float + Send + Sync>: Clone + Send + Sync {
 
     // -- element-wise binary ops -------------------------------------------
 
-    fn add(a: &Self::Array, b: &Self::Array) -> Self::Array;
-    fn sub(a: &Self::Array, b: &Self::Array) -> Self::Array;
-    fn mul(a: &Self::Array, b: &Self::Array) -> Self::Array;
-    fn div(a: &Self::Array, b: &Self::Array) -> Self::Array;
+    fn add(&self, a: &Self::Array, b: &Self::Array) -> Self::Array;
+    fn sub(&self, a: &Self::Array, b: &Self::Array) -> Self::Array;
+    fn mul(&self, a: &Self::Array, b: &Self::Array) -> Self::Array;
+    fn div(&self, a: &Self::Array, b: &Self::Array) -> Self::Array;
 
     // -- element-wise unary ops --------------------------------------------
 
-    fn neg(a: &Self::Array) -> Self::Array;
-    fn pow(a: &Self::Array, exponent: T) -> Self::Array;
-    fn exp(a: &Self::Array) -> Self::Array;
-    fn ln(a: &Self::Array) -> Self::Array;
-    fn relu(a: &Self::Array) -> Self::Array;
-    fn sigmoid(a: &Self::Array) -> Self::Array;
-    fn tanh(a: &Self::Array) -> Self::Array;
+    fn neg(&self, a: &Self::Array) -> Self::Array;
+    fn pow(&self, a: &Self::Array, exponent: T) -> Self::Array;
+    fn exp(&self, a: &Self::Array) -> Self::Array;
+    fn ln(&self, a: &Self::Array) -> Self::Array;
+    fn relu(&self, a: &Self::Array) -> Self::Array;
+    fn sigmoid(&self, a: &Self::Array) -> Self::Array;
+    fn tanh(&self, a: &Self::Array) -> Self::Array;
 
     // -- reductions --------------------------------------------------------
 
-    fn sum(a: &Self::Array) -> Self::Array;
-    fn mean(a: &Self::Array) -> Self::Array;
-    fn min(a: &Self::Array) -> Self::Array;
-    fn max(a: &Self::Array) -> Self::Array;
+    fn sum(&self, a: &Self::Array) -> Self::Array;
+    fn mean(&self, a: &Self::Array) -> Self::Array;
+    fn min(&self, a: &Self::Array) -> Self::Array;
+    fn max(&self, a: &Self::Array) -> Self::Array;
 
     // -- backward helpers --------------------------------------------------
 
     /// Build a relu mask: 1 where input > 0, 0 elsewhere.
-    fn relu_mask(a: &Self::Array) -> Self::Array;
+    fn relu_mask(&self, a: &Self::Array) -> Self::Array;
 
     /// Build a min-mask: equal share (1/count) where `a[i] == min_val`, 0 elsewhere.
-    fn min_mask(a: &Self::Array, min_val: T) -> Self::Array;
+    fn min_mask(&self, a: &Self::Array, min_val: T) -> Self::Array;
 
     /// Build a max-mask: equal share (1/count) where `a[i] == max_val`, 0 elsewhere.
-    fn max_mask(a: &Self::Array, max_val: T) -> Self::Array;
+    fn max_mask(&self, a: &Self::Array, max_val: T) -> Self::Array;
 
     /// Reduce `grad` to `target_shape` by summing along broadcast dimensions.
-    fn reduce_to_shape(grad: &Self::Array, target_shape: &[usize]) -> Self::Array;
+    fn reduce_to_shape(&self, grad: &Self::Array, target_shape: &[usize]) -> Self::Array;
 
     /// First element of the array (used to extract min/max scalar).
     fn first(a: &Self::Array) -> T;
@@ -94,15 +94,15 @@ impl<T: Float + Send + Sync> Backend<T> for NdarrayBackend {
 
     // -- constructors -------------------------------------------------------
 
-    fn scalar(val: T) -> ArrayD<T> {
+    fn scalar(&self, val: T) -> ArrayD<T> {
         ArrayD::from_elem(IxDyn(&[]), val)
     }
 
-    fn from_ndarray(arr: ArrayD<T>) -> ArrayD<T> {
+    fn from_ndarray(&self, arr: ArrayD<T>) -> ArrayD<T> {
         arr
     }
 
-    fn full(shape: &[usize], val: T) -> ArrayD<T> {
+    fn full(&self, shape: &[usize], val: T) -> ArrayD<T> {
         ArrayD::from_elem(IxDyn(shape), val)
     }
 
@@ -118,40 +118,40 @@ impl<T: Float + Send + Sync> Backend<T> for NdarrayBackend {
 
     // -- element-wise binary ops -------------------------------------------
 
-    fn add(a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a + b }
-    fn sub(a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a - b }
-    fn mul(a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a * b }
-    fn div(a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a / b }
+    fn add(&self, a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a + b }
+    fn sub(&self, a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a - b }
+    fn mul(&self, a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a * b }
+    fn div(&self, a: &ArrayD<T>, b: &ArrayD<T>) -> ArrayD<T> { a / b }
 
     // -- element-wise unary ops --------------------------------------------
 
-    fn neg(a: &ArrayD<T>) -> ArrayD<T> {
+    fn neg(&self, a: &ArrayD<T>) -> ArrayD<T> {
         a.mapv(|v| v.neg())
     }
 
-    fn pow(a: &ArrayD<T>, exponent: T) -> ArrayD<T> {
+    fn pow(&self, a: &ArrayD<T>, exponent: T) -> ArrayD<T> {
         a.mapv(|v| v.powf(exponent))
     }
 
-    fn exp(a: &ArrayD<T>) -> ArrayD<T> {
+    fn exp(&self, a: &ArrayD<T>) -> ArrayD<T> {
         a.mapv(Float::exp)
     }
 
-    fn ln(a: &ArrayD<T>) -> ArrayD<T> {
+    fn ln(&self, a: &ArrayD<T>) -> ArrayD<T> {
         a.mapv(Float::ln)
     }
 
-    fn relu(a: &ArrayD<T>) -> ArrayD<T> {
+    fn relu(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let zero = T::zero();
         a.mapv(|v| if v > zero { v } else { zero })
     }
 
-    fn sigmoid(a: &ArrayD<T>) -> ArrayD<T> {
+    fn sigmoid(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let one = T::one();
         a.mapv(|v| one / (one + (-v).exp()))
     }
 
-    fn tanh(a: &ArrayD<T>) -> ArrayD<T> {
+    fn tanh(&self, a: &ArrayD<T>) -> ArrayD<T> {
         a.mapv(|v| {
             let e2x = (v + v).exp();
             (e2x - T::one()) / (e2x + T::one())
@@ -160,48 +160,48 @@ impl<T: Float + Send + Sync> Backend<T> for NdarrayBackend {
 
     // -- reductions --------------------------------------------------------
 
-    fn sum(a: &ArrayD<T>) -> ArrayD<T> {
+    fn sum(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let total = a.iter().copied().fold(T::zero(), |acc, x| acc + x);
         ArrayD::from_elem(IxDyn(&[]), total)
     }
 
-    fn mean(a: &ArrayD<T>) -> ArrayD<T> {
+    fn mean(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let n = T::from(a.len()).unwrap();
         let total = a.iter().copied().fold(T::zero(), |acc, x| acc + x);
         ArrayD::from_elem(IxDyn(&[]), total / n)
     }
 
-    fn min(a: &ArrayD<T>) -> ArrayD<T> {
+    fn min(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let min = a.iter().copied().fold(T::infinity(), Float::min);
         ArrayD::from_elem(IxDyn(&[]), min)
     }
 
-    fn max(a: &ArrayD<T>) -> ArrayD<T> {
+    fn max(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let max = a.iter().copied().fold(T::neg_infinity(), Float::max);
         ArrayD::from_elem(IxDyn(&[]), max)
     }
 
     // -- backward helpers --------------------------------------------------
 
-    fn relu_mask(a: &ArrayD<T>) -> ArrayD<T> {
+    fn relu_mask(&self, a: &ArrayD<T>) -> ArrayD<T> {
         let zero = T::zero();
         let one = T::one();
         a.mapv(|v| if v > zero { one } else { zero })
     }
 
-    fn min_mask(a: &ArrayD<T>, min_val: T) -> ArrayD<T> {
+    fn min_mask(&self, a: &ArrayD<T>, min_val: T) -> ArrayD<T> {
         let count = a.iter().filter(|&&v| v == min_val).count();
         let share = T::one() / T::from(count).unwrap();
         a.mapv(|v| if v == min_val { share } else { T::zero() })
     }
 
-    fn max_mask(a: &ArrayD<T>, max_val: T) -> ArrayD<T> {
+    fn max_mask(&self, a: &ArrayD<T>, max_val: T) -> ArrayD<T> {
         let count = a.iter().filter(|&&v| v == max_val).count();
         let share = T::one() / T::from(count).unwrap();
         a.mapv(|v| if v == max_val { share } else { T::zero() })
     }
 
-    fn reduce_to_shape(grad: &ArrayD<T>, target_shape: &[usize]) -> ArrayD<T> {
+    fn reduce_to_shape(&self, grad: &ArrayD<T>, target_shape: &[usize]) -> ArrayD<T> {
         let grad_shape = grad.shape();
         if grad_shape == target_shape {
             return grad.clone();

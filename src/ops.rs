@@ -49,18 +49,20 @@ impl<T: Float + Send + Sync> std::fmt::Debug for Op<T> {
 }
 
 fn binop_node<T: Float + Send + Sync, B: Backend<T>>(lhs: Value<T, B>, rhs: Value<T, B>, op: Op<T>) -> Value<T, B> {
+    let backend = lhs.backend();
     let req_grad = if lhs.ptr() == rhs.ptr() {
         lhs.lock_inner().requires_grad
     } else {
         let (l, r) = (lhs.lock_inner(), rhs.lock_inner());
         l.requires_grad || r.requires_grad
     };
-    Value::from_inner(Inner::from_op(vec![lhs, rhs], op, req_grad))
+    Value::from_inner(Inner::from_op(vec![lhs, rhs], op, req_grad, backend))
 }
 
 fn unop_node<T: Float + Send + Sync, B: Backend<T>>(child: Value<T, B>, op: Op<T>) -> Value<T, B> {
+    let backend = child.backend();
     let req_grad = child.lock_inner().requires_grad;
-    Value::from_inner(Inner::from_op(vec![child], op, req_grad))
+    Value::from_inner(Inner::from_op(vec![child], op, req_grad, backend))
 }
 
 macro_rules! impl_binop_variants {
@@ -82,7 +84,10 @@ macro_rules! impl_binop_variants {
 
         impl<T: Float + Send + Sync, B: Backend<T>> $trait<T> for Value<T, B> {
             type Output = Value<T, B>;
-            fn $method(self, rhs: T) -> Value<T, B> { self.$method(Value::<T, B>::scalar_on(rhs)) }
+            fn $method(self, rhs: T) -> Value<T, B> {
+                let backend = self.backend();
+                self.$method(Value::<T, B>::scalar_on(&backend, rhs))
+            }
         }
 
         impl<T: Float + Send + Sync, B: Backend<T>> $trait<T> for &Value<T, B> {

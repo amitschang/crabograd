@@ -3,11 +3,6 @@
 //! Feature-gated behind `gpu`. Use `gpu-wgpu` for Metal/Vulkan/WebGPU
 //! or `gpu-cuda` for native NVIDIA support.
 
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
-use std::marker::PhantomData;
-use std::sync::{LazyLock, Mutex};
-
 use cubecl::prelude::*;
 use cubecl::server::Handle;
 use cubecl::{CubeElement, Runtime};
@@ -46,26 +41,6 @@ impl<R: Runtime> Clone for GpuArray<R> {
 // Handle and ComputeClient are Send+Sync, so GpuArray auto-derives them.
 
 // ---------------------------------------------------------------------------
-// Default client registry (one per Runtime type)
-// ---------------------------------------------------------------------------
-
-static DEFAULT_CLIENTS: LazyLock<Mutex<HashMap<TypeId, Box<dyn Any + Send + Sync>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn default_client<R: Runtime>() -> ComputeClient<R> {
-    let map = DEFAULT_CLIENTS.lock().expect("poisoned lock");
-    map.get(&TypeId::of::<R>())
-        .and_then(|b| b.downcast_ref::<ComputeClient<R>>())
-        .cloned()
-        .expect("GPU backend not initialized — call CubeclBackend::init() first")
-}
-
-fn set_default_client<R: Runtime>(client: ComputeClient<R>) {
-    let mut map = DEFAULT_CLIENTS.lock().expect("poisoned lock");
-    map.insert(TypeId::of::<R>(), Box::new(client));
-}
-
-// ---------------------------------------------------------------------------
 // CubeclBackend
 // ---------------------------------------------------------------------------
 
@@ -76,19 +51,19 @@ fn set_default_client<R: Runtime>(client: ComputeClient<R>) {
 ///
 /// # Initialisation
 ///
-/// You must initialise the backend before creating any GPU values:
-///
 /// ```ignore
 /// use crabograd::cubecl_backend::CubeclBackend;
 /// use cubecl_wgpu::WgpuRuntime;
 ///
-/// CubeclBackend::<WgpuRuntime>::init_default();
+/// let backend = CubeclBackend::<WgpuRuntime>::init_default();
 /// ```
-pub struct CubeclBackend<R: Runtime>(PhantomData<R>);
+pub struct CubeclBackend<R: Runtime> {
+    client: ComputeClient<R>,
+}
 
 impl<R: Runtime> Clone for CubeclBackend<R> {
     fn clone(&self) -> Self {
-        CubeclBackend(PhantomData)
+        CubeclBackend { client: self.client.clone() }
     }
 }
 
@@ -100,9 +75,8 @@ impl<R: Runtime> std::fmt::Debug for CubeclBackend<R> {
 
 impl<R: Runtime> CubeclBackend<R> {
     /// Initialise with a specific device.
-    pub fn init(device: &R::Device) {
-        let client = R::client(device);
-        set_default_client::<R>(client);
+    pub fn init(device: &R::Device) -> Self {
+        CubeclBackend { client: R::client(device) }
     }
 }
 
@@ -111,8 +85,8 @@ where
     R::Device: Default,
 {
     /// Initialise with the runtime's default device.
-    pub fn init_default() {
-        Self::init(&R::Device::default());
+    pub fn init_default() -> Self {
+        Self::init(&R::Device::default())
     }
 }
 
@@ -712,27 +686,24 @@ where
 
     // -- constructors -------------------------------------------------------
 
-    fn scalar(val: T) -> GpuArray<R> {
-        let client = default_client::<R>();
-        upload::<T, R>(&client, &[val], vec![])
+    fn scalar(&self, val: T) -> GpuArray<R> {
+        upload::<T, R>(&self.client, &[val], vec![])
     }
 
-    fn from_ndarray(arr: ArrayD<T>) -> GpuArray<R> {
-        let client = default_client::<R>();
+    fn from_ndarray(&self, arr: ArrayD<T>) -> GpuArray<R> {
         let shape = arr.shape().to_vec();
         let flat: Vec<T> = arr.iter().copied().collect();
-        upload::<T, R>(&client, &flat, shape)
+        upload::<T, R>(&self.client, &flat, shape)
     }
 
-    fn full(shape: &[usize], val: T) -> GpuArray<R> {
-        let client = default_client::<R>();
+    fn full(&self, shape: &[usize], val: T) -> GpuArray<R> {
         let len: usize = shape.iter().product::<usize>().max(1);
 
-        let val_handle = client.create_from_slice(T::as_bytes(&[val]));
-        let out_handle = client.empty(len * std::mem::size_of::<T>());
+        let val_handle = self.client.create_from_slice(T::as_bytes(&[val]));
+        let out_handle = self.client.empty(len * std::mem::size_of::<T>());
 
         fill_k::launch::<T, R>(
-            &client,
+            &self.client,
             cube_count_1d(len),
             cube_dim_1d(),
             array_arg::<T, R>(&val_handle, 1),
@@ -742,7 +713,7 @@ where
 
         GpuArray {
             handle: out_handle,
-            client,
+            client: self.client.clone(),
             shape: shape.to_vec(),
             len,
         }
@@ -766,29 +737,29 @@ where
 
     // -- element-wise binary ops -------------------------------------------
 
-    fn add(a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
+    fn add(&self, a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
         launch_binop::<T, R>(a, b, add_k::launch::<T, R>, "add", |x, y| x + y)
     }
 
-    fn sub(a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
+    fn sub(&self, a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
         launch_binop::<T, R>(a, b, sub_k::launch::<T, R>, "sub", |x, y| x - y)
     }
 
-    fn mul(a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
+    fn mul(&self, a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
         launch_binop::<T, R>(a, b, mul_k::launch::<T, R>, "mul", |x, y| x * y)
     }
 
-    fn div(a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
+    fn div(&self, a: &GpuArray<R>, b: &GpuArray<R>) -> GpuArray<R> {
         launch_binop::<T, R>(a, b, div_k::launch::<T, R>, "div", |x, y| x / y)
     }
 
     // -- element-wise unary ops --------------------------------------------
 
-    fn neg(a: &GpuArray<R>) -> GpuArray<R> {
+    fn neg(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, neg_k::launch::<T, R>, "neg")
     }
 
-    fn pow(a: &GpuArray<R>, exponent: T) -> GpuArray<R> {
+    fn pow(&self, a: &GpuArray<R>, exponent: T) -> GpuArray<R> {
         let exp_handle = a.client.create_from_slice(T::as_bytes(&[exponent]));
         let out_handle = a.client.empty(a.len * std::mem::size_of::<T>());
         pow_k::launch::<T, R>(
@@ -808,33 +779,33 @@ where
         }
     }
 
-    fn exp(a: &GpuArray<R>) -> GpuArray<R> {
+    fn exp(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, exp_k::launch::<T, R>, "exp")
     }
 
-    fn ln(a: &GpuArray<R>) -> GpuArray<R> {
+    fn ln(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, ln_k::launch::<T, R>, "ln")
     }
 
-    fn relu(a: &GpuArray<R>) -> GpuArray<R> {
+    fn relu(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, relu_k::launch::<T, R>, "relu")
     }
 
-    fn sigmoid(a: &GpuArray<R>) -> GpuArray<R> {
+    fn sigmoid(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, sigmoid_k::launch::<T, R>, "sigmoid")
     }
 
-    fn tanh(a: &GpuArray<R>) -> GpuArray<R> {
+    fn tanh(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, tanh_k::launch::<T, R>, "tanh")
     }
 
     // -- reductions (GPU tree reduction) ------------------------------------
 
-    fn sum(a: &GpuArray<R>) -> GpuArray<R> {
+    fn sum(&self, a: &GpuArray<R>) -> GpuArray<R> {
         gpu_reduce_sum::<T, R>(a)
     }
 
-    fn mean(a: &GpuArray<R>) -> GpuArray<R> {
+    fn mean(&self, a: &GpuArray<R>) -> GpuArray<R> {
         let total = gpu_reduce_sum::<T, R>(a);
         let n_handle = a
             .client
@@ -857,34 +828,35 @@ where
         }
     }
 
-    fn min(a: &GpuArray<R>) -> GpuArray<R> {
+    fn min(&self, a: &GpuArray<R>) -> GpuArray<R> {
         gpu_reduce_min::<T, R>(a)
     }
 
-    fn max(a: &GpuArray<R>) -> GpuArray<R> {
+    fn max(&self, a: &GpuArray<R>) -> GpuArray<R> {
         gpu_reduce_max::<T, R>(a)
     }
 
     // -- backward helpers ---------------------------------------------------
 
-    fn relu_mask(a: &GpuArray<R>) -> GpuArray<R> {
+    fn relu_mask(&self, a: &GpuArray<R>) -> GpuArray<R> {
         launch_unary::<T, R>(a, relu_mask_k::launch::<T, R>, "relu_mask")
     }
 
-    fn min_mask(a: &GpuArray<R>, min_val: T) -> GpuArray<R> {
+    fn min_mask(&self, a: &GpuArray<R>, min_val: T) -> GpuArray<R> {
         let target = upload::<T, R>(&a.client, &[min_val], vec![]);
         gpu_mask::<T, R>(a, &target, min_mask_k::launch::<T, R>, "min_mask")
     }
 
-    fn max_mask(a: &GpuArray<R>, max_val: T) -> GpuArray<R> {
+    fn max_mask(&self, a: &GpuArray<R>, max_val: T) -> GpuArray<R> {
         let target = upload::<T, R>(&a.client, &[max_val], vec![]);
         gpu_mask::<T, R>(a, &target, max_mask_k::launch::<T, R>, "max_mask")
     }
 
-    fn reduce_to_shape(grad: &GpuArray<R>, target_shape: &[usize]) -> GpuArray<R> {
+    fn reduce_to_shape(&self, grad: &GpuArray<R>, target_shape: &[usize]) -> GpuArray<R> {
         let nd: ArrayD<T> = Self::to_ndarray(grad);
-        let result = crate::backend::NdarrayBackend::reduce_to_shape(&nd, target_shape);
-        Self::from_ndarray(result)
+        let ndarray_backend = crate::backend::NdarrayBackend;
+        let result = ndarray_backend.reduce_to_shape(&nd, target_shape);
+        self.from_ndarray(result)
     }
 
     fn first(a: &GpuArray<R>) -> T {
@@ -909,7 +881,9 @@ where
     let a_nd = <CubeclBackend<R> as Backend<T>>::to_ndarray(a);
     let b_nd = <CubeclBackend<R> as Backend<T>>::to_ndarray(b);
     let result = op(a_nd, b_nd);
-    <CubeclBackend<R> as Backend<T>>::from_ndarray(result)
+    let shape = result.shape().to_vec();
+    let flat: Vec<T> = result.iter().copied().collect();
+    upload::<T, R>(&a.client, &flat, shape)
 }
 
 // ---------------------------------------------------------------------------

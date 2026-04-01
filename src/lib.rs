@@ -574,26 +574,22 @@ mod tests {
 #[cfg(all(test, feature = "gpu-wgpu"))]
 mod gpu_tests {
     use ndarray::array;
-    use std::sync::Once;
 
     use super::*;
     use crate::cubecl_backend::WgpuBackend;
 
     type V = Value<f32, WgpuBackend>;
 
-    static INIT: Once = Once::new();
-    fn init_gpu() {
-        INIT.call_once(|| WgpuBackend::init_default());
+    fn gpu_backend() -> WgpuBackend {
+        WgpuBackend::init_default()
     }
 
     fn gpu_scalar(v: f32) -> V {
-        init_gpu();
-        V::scalar_on(v)
+        V::scalar_on(&gpu_backend(), v)
     }
 
     fn gpu_array(arr: ndarray::ArrayD<f32>) -> V {
-        init_gpu();
-        V::from_backend_array(WgpuBackend::from_ndarray(arr))
+        V::from_array_on(&gpu_backend(), arr)
     }
 
     // -- Scalar forward ops ------------------------------------------------

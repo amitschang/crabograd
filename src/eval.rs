@@ -21,71 +21,72 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
             }
             let op = inner.op.as_ref().expect("non-leaf node must have an op");
             let children = inner.children.clone();
+            let backend = inner.backend.clone();
             let data = match op {
                 Op::Add => {
                     let ld = child_data::<T, B>(&children[0])?;
                     let rd = child_data::<T, B>(&children[1])?;
-                    B::add(&ld, &rd)
+                    backend.add(&ld, &rd)
                 }
                 Op::Sub => {
                     let ld = child_data::<T, B>(&children[0])?;
                     let rd = child_data::<T, B>(&children[1])?;
-                    B::sub(&ld, &rd)
+                    backend.sub(&ld, &rd)
                 }
                 Op::Mul => {
                     let ld = child_data::<T, B>(&children[0])?;
                     let rd = child_data::<T, B>(&children[1])?;
-                    B::mul(&ld, &rd)
+                    backend.mul(&ld, &rd)
                 }
                 Op::Div => {
                     let ld = child_data::<T, B>(&children[0])?;
                     let rd = child_data::<T, B>(&children[1])?;
-                    B::div(&ld, &rd)
+                    backend.div(&ld, &rd)
                 }
                 Op::Neg => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::neg(&d)
+                    backend.neg(&d)
                 }
                 Op::Pow(exponent) => {
                     let e = *exponent;
                     let d = child_data::<T, B>(&children[0])?;
-                    B::pow(&d, e)
+                    backend.pow(&d, e)
                 }
                 Op::Exp => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::exp(&d)
+                    backend.exp(&d)
                 }
                 Op::Log => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::ln(&d)
+                    backend.ln(&d)
                 }
                 Op::Relu => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::relu(&d)
+                    backend.relu(&d)
                 }
                 Op::Sigmoid => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::sigmoid(&d)
+                    backend.sigmoid(&d)
                 }
                 Op::Tanh => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::tanh(&d)
+                    backend.tanh(&d)
                 }
                 Op::Sum => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::sum(&d)
+                    backend.sum(&d)
                 }
                 Op::Mean => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::mean(&d)
+                    backend.mean(&d)
                 }
                 Op::Min => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::min(&d)
+                    backend.min(&d)
                 }
                 Op::Max => {
                     let d = child_data::<T, B>(&children[0])?;
-                    B::max(&d)
+                    backend.max(&d)
                 }
             };
             drop(inner);

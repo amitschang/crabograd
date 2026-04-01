@@ -51,12 +51,13 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
                     "backward() requires a scalar root; call .sum() or .mean() first",
                 ));
             }
-            root.grad = Some(Value::from_backend_array(B::full(shape, T::one())).no_grad());
+            let backend = root.backend.clone();
+            root.grad = Some(Value::from_backend_array(backend.full(shape, T::one()), backend.clone()).no_grad());
         }
 
         // Walk in reverse topological order
         for node in topo.iter().rev() {
-            let (grad, op_tag, children) = {
+            let (grad, op_tag, children, backend) = {
                 let inner = node.lock_inner();
 
                 let grad = match &inner.grad {
@@ -72,8 +73,9 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
                 // Extract what we need before dropping the lock.
                 let tag = op_to_tag::<T, B>(op, &inner);
                 let children = inner.children.clone();
+                let backend = inner.backend.clone();
 
-                (grad, tag, children)
+                (grad, tag, children, backend)
             };
             // Lock is dropped — safe to do Value operations now.
 
@@ -102,7 +104,7 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
                 OpTag::Pow(e) => {
                     // d/dx (x^n) = n * x^(n-1)
                     let one = T::one();
-                    let n = Value::<T, B>::scalar_on(e).no_grad();
+                    let n = Value::<T, B>::scalar_on(&backend, e).no_grad();
                     let g = &grad * &n * children[0].pow(e - one);
                     accumulate_grad::<T, B>(&children[0], g)?;
                 }
@@ -115,29 +117,29 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
                     accumulate_grad::<T, B>(&children[0], &grad / &children[0])?;
                 }
                 OpTag::Relu(mask) => {
-                    let mask_val = Value::<T, B>::from_backend_array(mask).no_grad();
+                    let mask_val = Value::<T, B>::from_backend_array(mask, backend).no_grad();
                     accumulate_grad::<T, B>(&children[0], &grad * &mask_val)?;
                 }
                 OpTag::Sigmoid => {
                     // σ'(x) = σ(x) · (1 - σ(x))
-                    let one = Value::<T, B>::scalar_on(T::one()).no_grad();
+                    let one = Value::<T, B>::scalar_on(&backend, T::one()).no_grad();
                     accumulate_grad::<T, B>(&children[0], &grad * node * (one - node))?;
                 }
                 OpTag::Tanh => {
                     // tanh'(x) = 1 - tanh²(x)
-                    let one = Value::<T, B>::scalar_on(T::one()).no_grad();
+                    let one = Value::<T, B>::scalar_on(&backend, T::one()).no_grad();
                     accumulate_grad::<T, B>(&children[0], &grad * (one - node * node))?;
                 }
                 OpTag::Sum(child_shape) => {
-                    let ones = Value::<T, B>::from_backend_array(B::full(&child_shape, T::one())).no_grad();
+                    let ones = Value::<T, B>::from_backend_array(backend.full(&child_shape, T::one()), backend.clone()).no_grad();
                     accumulate_grad::<T, B>(&children[0], &grad * ones)?;
                 }
                 OpTag::Mean(child_shape, n) => {
-                    let scale = Value::<T, B>::from_backend_array(B::full(&child_shape, T::one() / n)).no_grad();
+                    let scale = Value::<T, B>::from_backend_array(backend.full(&child_shape, T::one() / n), backend.clone()).no_grad();
                     accumulate_grad::<T, B>(&children[0], &grad * scale)?;
                 }
                 OpTag::Min(mask) | OpTag::Max(mask) => {
-                    let mask_val = Value::<T, B>::from_backend_array(mask).no_grad();
+                    let mask_val = Value::<T, B>::from_backend_array(mask, backend).no_grad();
                     accumulate_grad::<T, B>(&children[0], &grad * mask_val)?;
                 }
             }
@@ -170,6 +172,7 @@ enum OpTag<T: Float + Send + Sync, B: Backend<T>> {
 /// Convert Op + Inner data into an OpTag that carries any constant data needed
 /// for the backward pass, so we can drop the lock on Inner.
 fn op_to_tag<T: Float + Send + Sync, B: Backend<T>>(op: &Op<T>, inner: &crate::inner::Inner<T, B>) -> OpTag<T, B> {
+    let backend = &inner.backend;
     match op {
         Op::Add => OpTag::Add,
         Op::Sub => OpTag::Sub,
@@ -181,7 +184,7 @@ fn op_to_tag<T: Float + Send + Sync, B: Backend<T>>(op: &Op<T>, inner: &crate::i
         Op::Log => OpTag::Log,
         Op::Relu => {
             let base = inner.children[0].lock_inner().data.clone().unwrap();
-            OpTag::Relu(B::relu_mask(&base))
+            OpTag::Relu(backend.relu_mask(&base))
         }
         Op::Sigmoid => OpTag::Sigmoid,
         Op::Tanh => OpTag::Tanh,
@@ -198,13 +201,13 @@ fn op_to_tag<T: Float + Send + Sync, B: Backend<T>>(op: &Op<T>, inner: &crate::i
             let child_data = inner.children[0].lock_inner().data.clone().unwrap();
             let data = inner.data.as_ref().unwrap();
             let min_val = B::first(data);
-            OpTag::Min(B::min_mask(&child_data, min_val))
+            OpTag::Min(backend.min_mask(&child_data, min_val))
         }
         Op::Max => {
             let child_data = inner.children[0].lock_inner().data.clone().unwrap();
             let data = inner.data.as_ref().unwrap();
             let max_val = B::first(data);
-            OpTag::Max(B::max_mask(&child_data, max_val))
+            OpTag::Max(backend.max_mask(&child_data, max_val))
         }
     }
 }
@@ -229,7 +232,8 @@ fn accumulate_grad<T: Float + Send + Sync, B: Backend<T>>(node: &Value<T, B>, gr
     let reduced = if grad_nd.shape() == target_shape.as_slice() {
         grad
     } else {
-        Value::<T, B>::from_backend_array(B::reduce_to_shape(&B::from_ndarray(grad_nd), &target_shape)).no_grad()
+        let backend = node.backend();
+        Value::<T, B>::from_backend_array(backend.reduce_to_shape(&backend.from_ndarray(grad_nd), &target_shape), backend.clone()).no_grad()
     };
 
     let mut inner = node.lock_inner();
