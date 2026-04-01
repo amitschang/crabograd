@@ -47,6 +47,11 @@ impl<T: Float + Send + Sync, B: Backend<T>> Value<T, B> {
         Value(Arc::new(Mutex::new(Inner::new(B::scalar(val), true))))
     }
 
+    /// Create a leaf value from an existing ndarray on the given backend.
+    pub fn from_array_on(arr: ArrayD<T>) -> Self {
+        Value(Arc::new(Mutex::new(Inner::new(B::from_ndarray(arr), true))))
+    }
+
     /// Disable gradient tracking for this value.
     pub fn no_grad(self) -> Self {
         self.lock_inner().requires_grad = false;

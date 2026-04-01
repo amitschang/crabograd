@@ -121,10 +121,18 @@ where
 // ---------------------------------------------------------------------------
 
 const WG_SIZE: u32 = 256;
+const MAX_DISPATCH: u32 = 65535;
 
 fn cube_count_1d(n: usize) -> CubeCount {
     let cubes = (n as u32 + WG_SIZE - 1) / WG_SIZE;
-    CubeCount::Static(cubes, 1, 1)
+    if cubes <= MAX_DISPATCH {
+        CubeCount::Static(cubes, 1, 1)
+    } else {
+        // Spread across X and Y dimensions
+        let x = MAX_DISPATCH;
+        let y = (cubes + x - 1) / x;
+        CubeCount::Static(x, y, 1)
+    }
 }
 
 fn cube_dim_1d() -> CubeDim {
@@ -274,7 +282,8 @@ fn reduce_sum_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
     sync_cube();
 
     // Tree reduction in shared memory.
-    let mut stride = wg / 2;
+    // Use CUBE_DIM (runtime u32) instead of wg (comptime) so stride is mutable.
+    let mut stride = CUBE_DIM / 2;
     while stride > 0 {
         if UNIT_POS < stride {
             let idx = UNIT_POS as usize;
@@ -285,7 +294,7 @@ fn reduce_sum_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
         stride = stride / 2;
     }
 
-    if UNIT_POS == 0 {
+    if UNIT_POS == 0 && CUBE_POS < out.len() {
         out[CUBE_POS] = smem[0];
     }
 }
@@ -296,7 +305,7 @@ fn reduce_min_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
     let mut smem = SharedMemory::<F>::new(wg as usize);
 
     let total_threads = CUBE_DIM as usize * CUBE_COUNT;
-    let mut acc = F::new(f32::INFINITY);
+    let mut acc = F::new(f32::MAX);
     let mut i = ABSOLUTE_POS;
     while i < input.len() {
         let v = input[i];
@@ -306,7 +315,7 @@ fn reduce_min_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
     smem[UNIT_POS as usize] = acc;
     sync_cube();
 
-    let mut stride = wg / 2;
+    let mut stride = CUBE_DIM / 2;
     while stride > 0 {
         if UNIT_POS < stride {
             let idx = UNIT_POS as usize;
@@ -319,7 +328,7 @@ fn reduce_min_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
         stride = stride / 2;
     }
 
-    if UNIT_POS == 0 {
+    if UNIT_POS == 0 && CUBE_POS < out.len() {
         out[CUBE_POS] = smem[0];
     }
 }
@@ -330,7 +339,7 @@ fn reduce_max_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
     let mut smem = SharedMemory::<F>::new(wg as usize);
 
     let total_threads = CUBE_DIM as usize * CUBE_COUNT;
-    let mut acc = F::new(f32::NEG_INFINITY);
+    let mut acc = F::new(f32::MIN);
     let mut i = ABSOLUTE_POS;
     while i < input.len() {
         let v = input[i];
@@ -340,7 +349,7 @@ fn reduce_max_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
     smem[UNIT_POS as usize] = acc;
     sync_cube();
 
-    let mut stride = wg / 2;
+    let mut stride = CUBE_DIM / 2;
     while stride > 0 {
         if UNIT_POS < stride {
             let idx = UNIT_POS as usize;
@@ -353,7 +362,7 @@ fn reduce_max_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
         stride = stride / 2;
     }
 
-    if UNIT_POS == 0 {
+    if UNIT_POS == 0 && CUBE_POS < out.len() {
         out[CUBE_POS] = smem[0];
     }
 }
@@ -364,12 +373,7 @@ fn reduce_max_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
 
 /// Min-mask kernel: produces 1/count where input == target_val, else 0.
 #[cube(launch)]
-fn min_mask_k<F: Float>(
-    a: &Array<F>,
-    target: &Array<F>,
-    inv_count: &Array<F>,
-    out: &mut Array<F>,
-) {
+fn min_mask_k<F: Float>(a: &Array<F>, target: &Array<F>, inv_count: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
         let zero = F::new(0.0);
         out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] == target[0], inv_count[0], zero);
@@ -378,12 +382,7 @@ fn min_mask_k<F: Float>(
 
 /// Max-mask kernel: produces 1/count where input == target_val, else 0.
 #[cube(launch)]
-fn max_mask_k<F: Float>(
-    a: &Array<F>,
-    target: &Array<F>,
-    inv_count: &Array<F>,
-    out: &mut Array<F>,
-) {
+fn max_mask_k<F: Float>(a: &Array<F>, target: &Array<F>, inv_count: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
         let zero = F::new(0.0);
         out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] == target[0], inv_count[0], zero);
@@ -446,10 +445,7 @@ fn broadcast_shape<R: Runtime>(a: &GpuArray<R>, b: &GpuArray<R>) -> (Vec<usize>,
 /// Both invariants hold here because we always create handles via
 /// `client.create_from_slice(T::as_bytes(data))` or `client.empty(len * size_of::<T>())`
 /// and pass the corresponding `len` that matches the allocation.
-fn array_arg<'a, T: CubePrimitive, R: Runtime>(
-    handle: &'a Handle,
-    len: usize,
-) -> ArrayArg<'a, R> {
+fn array_arg<'a, T: CubePrimitive, R: Runtime>(handle: &'a Handle, len: usize) -> ArrayArg<'a, R> {
     // SAFETY: handles are created by upload/empty with exactly `len` elements of T.
     unsafe { ArrayArg::from_raw_parts::<T>(handle, len, 1) }
 }
@@ -487,7 +483,12 @@ where
         array_arg::<T, R>(&out_handle, out_len),
     )
     .unwrap_or_else(|e| panic!("{name} kernel failed: {e}"));
-    GpuArray { handle: out_handle, client: a.client.clone(), shape: out_shape, len: out_len }
+    GpuArray {
+        handle: out_handle,
+        client: a.client.clone(),
+        shape: out_shape,
+        len: out_len,
+    }
 }
 
 /// Helper: launch a unary kernel.
@@ -515,7 +516,12 @@ where
         array_arg::<T, R>(&out_handle, a.len),
     )
     .unwrap_or_else(|e| panic!("{name} kernel failed: {e}"));
-    GpuArray { handle: out_handle, client: a.client.clone(), shape: a.shape.clone(), len: a.len }
+    GpuArray {
+        handle: out_handle,
+        client: a.client.clone(),
+        shape: a.shape.clone(),
+        len: a.len,
+    }
 }
 
 /// Multi-pass GPU sum reduction. Returns a scalar GpuArray (shape `[]`, len 1).
@@ -529,10 +535,12 @@ where
 
     while current_len > 1 {
         let num_cubes = ((current_len as u32) + WG_SIZE - 1) / WG_SIZE;
-        let out_handle = a.client.empty(num_cubes as usize * std::mem::size_of::<T>());
+        let out_handle = a
+            .client
+            .empty(num_cubes as usize * std::mem::size_of::<T>());
         reduce_sum_k::launch::<T, R>(
             &a.client,
-            CubeCount::Static(num_cubes, 1, 1),
+            cube_count_1d(num_cubes as usize),
             cube_dim_1d(),
             array_arg::<T, R>(&current_handle, current_len),
             array_arg::<T, R>(&out_handle, num_cubes as usize),
@@ -543,7 +551,12 @@ where
         current_len = num_cubes as usize;
     }
 
-    GpuArray { handle: current_handle, client: a.client.clone(), shape: vec![], len: 1 }
+    GpuArray {
+        handle: current_handle,
+        client: a.client.clone(),
+        shape: vec![],
+        len: 1,
+    }
 }
 
 /// Multi-pass GPU min reduction. Returns a scalar GpuArray.
@@ -557,10 +570,12 @@ where
 
     while current_len > 1 {
         let num_cubes = ((current_len as u32) + WG_SIZE - 1) / WG_SIZE;
-        let out_handle = a.client.empty(num_cubes as usize * std::mem::size_of::<T>());
+        let out_handle = a
+            .client
+            .empty(num_cubes as usize * std::mem::size_of::<T>());
         reduce_min_k::launch::<T, R>(
             &a.client,
-            CubeCount::Static(num_cubes, 1, 1),
+            cube_count_1d(num_cubes as usize),
             cube_dim_1d(),
             array_arg::<T, R>(&current_handle, current_len),
             array_arg::<T, R>(&out_handle, num_cubes as usize),
@@ -571,7 +586,12 @@ where
         current_len = num_cubes as usize;
     }
 
-    GpuArray { handle: current_handle, client: a.client.clone(), shape: vec![], len: 1 }
+    GpuArray {
+        handle: current_handle,
+        client: a.client.clone(),
+        shape: vec![],
+        len: 1,
+    }
 }
 
 /// Multi-pass GPU max reduction. Returns a scalar GpuArray.
@@ -585,10 +605,12 @@ where
 
     while current_len > 1 {
         let num_cubes = ((current_len as u32) + WG_SIZE - 1) / WG_SIZE;
-        let out_handle = a.client.empty(num_cubes as usize * std::mem::size_of::<T>());
+        let out_handle = a
+            .client
+            .empty(num_cubes as usize * std::mem::size_of::<T>());
         reduce_max_k::launch::<T, R>(
             &a.client,
-            CubeCount::Static(num_cubes, 1, 1),
+            cube_count_1d(num_cubes as usize),
             cube_dim_1d(),
             array_arg::<T, R>(&current_handle, current_len),
             array_arg::<T, R>(&out_handle, num_cubes as usize),
@@ -599,7 +621,12 @@ where
         current_len = num_cubes as usize;
     }
 
-    GpuArray { handle: current_handle, client: a.client.clone(), shape: vec![], len: 1 }
+    GpuArray {
+        handle: current_handle,
+        client: a.client.clone(),
+        shape: vec![],
+        len: 1,
+    }
 }
 
 /// GPU mask helper: produces the mask array for min_mask / max_mask.
@@ -664,7 +691,12 @@ where
     )
     .unwrap_or_else(|e| panic!("{name} kernel failed: {e}"));
 
-    GpuArray { handle: out_handle, client: a.client.clone(), shape: a.shape.clone(), len: a.len }
+    GpuArray {
+        handle: out_handle,
+        client: a.client.clone(),
+        shape: a.shape.clone(),
+        len: a.len,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -768,7 +800,12 @@ where
             array_arg::<T, R>(&out_handle, a.len),
         )
         .expect("pow kernel failed");
-        GpuArray { handle: out_handle, client: a.client.clone(), shape: a.shape.clone(), len: a.len }
+        GpuArray {
+            handle: out_handle,
+            client: a.client.clone(),
+            shape: a.shape.clone(),
+            len: a.len,
+        }
     }
 
     fn exp(a: &GpuArray<R>) -> GpuArray<R> {
@@ -799,7 +836,9 @@ where
 
     fn mean(a: &GpuArray<R>) -> GpuArray<R> {
         let total = gpu_reduce_sum::<T, R>(a);
-        let n_handle = a.client.create_from_slice(T::as_bytes(&[T::from(a.len).unwrap()]));
+        let n_handle = a
+            .client
+            .create_from_slice(T::as_bytes(&[T::from(a.len).unwrap()]));
         let out_handle = a.client.empty(std::mem::size_of::<T>());
         div_k::launch::<T, R>(
             &a.client,
@@ -810,7 +849,12 @@ where
             array_arg::<T, R>(&out_handle, 1),
         )
         .expect("mean div kernel failed");
-        GpuArray { handle: out_handle, client: a.client.clone(), shape: vec![], len: 1 }
+        GpuArray {
+            handle: out_handle,
+            client: a.client.clone(),
+            shape: vec![],
+            len: 1,
+        }
     }
 
     fn min(a: &GpuArray<R>) -> GpuArray<R> {

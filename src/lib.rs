@@ -566,3 +566,346 @@ mod tests {
         Ok(())
     }
 }
+
+// ---------------------------------------------------------------------------
+// GPU backend tests (feature-gated)
+// ---------------------------------------------------------------------------
+
+#[cfg(all(test, feature = "gpu-wgpu"))]
+mod gpu_tests {
+    use ndarray::array;
+    use std::sync::Once;
+
+    use super::*;
+    use crate::cubecl_backend::WgpuBackend;
+
+    type V = Value<f32, WgpuBackend>;
+
+    static INIT: Once = Once::new();
+    fn init_gpu() {
+        INIT.call_once(|| WgpuBackend::init_default());
+    }
+
+    fn gpu_scalar(v: f32) -> V {
+        init_gpu();
+        V::scalar_on(v)
+    }
+
+    fn gpu_array(arr: ndarray::ArrayD<f32>) -> V {
+        init_gpu();
+        V::from_backend_array(WgpuBackend::from_ndarray(arr))
+    }
+
+    // -- Scalar forward ops ------------------------------------------------
+
+    #[test]
+    fn test_scalar_add() {
+        let a = gpu_scalar(3.0);
+        let b = gpu_scalar(4.0);
+        let c = &a + &b;
+        assert!((c.as_scalar() - 7.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_scalar_mul() {
+        let a = gpu_scalar(3.0);
+        let b = gpu_scalar(4.0);
+        let c = &a * &b;
+        assert!((c.as_scalar() - 12.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_sub_div() {
+        let a = gpu_scalar(6.0);
+        let b = gpu_scalar(3.0);
+        let c = (&a - &b) / &b;
+        assert!((c.as_scalar() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_pow() {
+        let x = gpu_scalar(5.0);
+        let y = x.pow(2.0);
+        assert!((y.as_scalar() - 25.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_exp() {
+        let x = gpu_scalar(1.0);
+        let y = x.exp();
+        assert!((y.as_scalar() - std::f32::consts::E).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_log() {
+        let x = gpu_scalar(std::f32::consts::E);
+        let y = x.log();
+        assert!((y.as_scalar() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_neg() {
+        let x = gpu_scalar(3.0);
+        let y = -&x;
+        assert!((y.as_scalar() - (-3.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_relu() {
+        let x = gpu_scalar(3.0);
+        assert!((x.relu().as_scalar() - 3.0).abs() < 1e-5);
+        let x2 = gpu_scalar(-2.0);
+        assert!(x2.relu().as_scalar().abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_sigmoid() {
+        let x = gpu_scalar(0.0);
+        assert!((x.sigmoid().as_scalar() - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_tanh() {
+        let x = gpu_scalar(0.0);
+        assert!(x.tanh_val().as_scalar().abs() < 1e-5);
+    }
+
+    // -- Array forward ops -------------------------------------------------
+
+    #[test]
+    fn test_array_elementwise() {
+        let a = gpu_array(array![2.0_f32, 3.0].into_dyn());
+        let b = gpu_array(array![4.0_f32, 5.0].into_dyn());
+        let c = &a * &b;
+        let data = c.data();
+        assert!((data[[0]] - 8.0).abs() < 1e-5);
+        assert!((data[[1]] - 15.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_scalar_broadcast() {
+        let a = gpu_array(array![1.0_f32, 2.0, 3.0].into_dyn());
+        let b = gpu_scalar(10.0);
+        let c = &a * &b;
+        let data = c.data();
+        assert!((data[[0]] - 10.0).abs() < 1e-4);
+        assert!((data[[1]] - 20.0).abs() < 1e-4);
+        assert!((data[[2]] - 30.0).abs() < 1e-4);
+    }
+
+    // -- Reductions --------------------------------------------------------
+
+    #[test]
+    fn test_sum() {
+        let x = gpu_array(array![1.0_f32, 2.0, 3.0, 4.0].into_dyn());
+        assert!((x.sum().as_scalar() - 10.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_mean() {
+        let x = gpu_array(array![2.0_f32, 4.0, 6.0].into_dyn());
+        assert!((x.mean().as_scalar() - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_min_val() {
+        let x = gpu_array(array![5.0_f32, 2.0, 8.0, 2.0].into_dyn());
+        assert!((x.min_val().as_scalar() - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_max_val() {
+        let x = gpu_array(array![1.0_f32, 7.0, 3.0].into_dyn());
+        assert!((x.max_val().as_scalar() - 7.0).abs() < 1e-5);
+    }
+
+    // -- Backward (first-order gradients) ----------------------------------
+
+    #[test]
+    fn test_grad_add() -> Result<(), GradientError> {
+        let a = gpu_scalar(3.0);
+        let b = gpu_scalar(4.0);
+        let c = &a + &b;
+        let (da, db) = c.gradients((&a, &b))?;
+        assert!((da.unwrap().as_scalar() - 1.0).abs() < 1e-5);
+        assert!((db.unwrap().as_scalar() - 1.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_mul() -> Result<(), GradientError> {
+        let a = gpu_scalar(3.0);
+        let b = gpu_scalar(4.0);
+        let c = &a * &b;
+        let (da, db) = c.gradients((&a, &b))?;
+        assert!((da.unwrap().as_scalar() - 4.0).abs() < 1e-5);
+        assert!((db.unwrap().as_scalar() - 3.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_x_squared() -> Result<(), GradientError> {
+        let x = gpu_scalar(5.0);
+        let y = x.pow(2.0);
+        y.backward()?;
+        assert!((x.grad_as_scalar() - 10.0).abs() < 1e-4);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_chain_rule() -> Result<(), GradientError> {
+        let x = gpu_scalar(2.0);
+        let y = x.pow(2.0).exp();
+        y.backward()?;
+        let expected: f32 = 2.0 * 2.0 * (4.0_f32).exp();
+        let got = x.grad_as_scalar();
+        assert!((got - expected).abs() < 1e-1, "expected {expected}, got {got}");
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_sigmoid() -> Result<(), GradientError> {
+        let x = gpu_scalar(0.0);
+        let y = x.sigmoid();
+        y.backward()?;
+        assert!((y.as_scalar() - 0.5).abs() < 1e-5);
+        assert!((x.grad_as_scalar() - 0.25).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_relu() -> Result<(), GradientError> {
+        let x = gpu_scalar(3.0);
+        let y = x.relu();
+        y.backward()?;
+        assert!((x.grad_as_scalar() - 1.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_relu_negative() -> Result<(), GradientError> {
+        let x = gpu_scalar(-2.0);
+        let y = x.relu();
+        y.backward()?;
+        assert!(x.grad_as_scalar().abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_log() -> Result<(), GradientError> {
+        let x = gpu_scalar(2.0);
+        let y = x.log();
+        y.backward()?;
+        assert!((x.grad_as_scalar() - 0.5).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_neg() -> Result<(), GradientError> {
+        let x = gpu_scalar(3.0);
+        let y = -&x;
+        y.backward()?;
+        assert!((x.grad_as_scalar() - (-1.0)).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_sub_div() -> Result<(), GradientError> {
+        let a = gpu_scalar(6.0);
+        let b = gpu_scalar(3.0);
+        let c = (&a - &b) / &b;
+        c.backward()?;
+        let ga = a.grad_as_scalar();
+        let gb = b.grad_as_scalar();
+        assert!((ga - 1.0 / 3.0).abs() < 1e-4, "da = {ga}");
+        assert!((gb - (-6.0 / 9.0)).abs() < 1e-4, "db = {gb}");
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_array_sum() -> Result<(), GradientError> {
+        let x = gpu_array(array![1.0_f32, 2.0, 3.0].into_dyn());
+        let y = x.sum();
+        y.backward()?;
+        let g = x.grad_data().unwrap();
+        for &v in g.iter() {
+            assert!((v - 1.0).abs() < 1e-5);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_array_mul_sum() -> Result<(), GradientError> {
+        let a = gpu_array(array![2.0_f32, 3.0].into_dyn());
+        let b = gpu_array(array![4.0_f32, 5.0].into_dyn());
+        let c = (&a * &b).sum();
+        c.backward()?;
+        let ga = a.grad_data().unwrap();
+        let gb = b.grad_data().unwrap();
+        assert!((ga[[0]] - 4.0).abs() < 1e-5);
+        assert!((ga[[1]] - 5.0).abs() < 1e-5);
+        assert!((gb[[0]] - 2.0).abs() < 1e-5);
+        assert!((gb[[1]] - 3.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_mean() -> Result<(), GradientError> {
+        let x = gpu_array(array![2.0_f32, 4.0, 6.0].into_dyn());
+        let y = x.mean();
+        y.backward()?;
+        let g = x.grad_data().unwrap();
+        let expected = 1.0 / 3.0;
+        for &v in g.iter() {
+            assert!((v - expected).abs() < 1e-5);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_min_val() -> Result<(), GradientError> {
+        let x = gpu_array(array![5.0_f32, 2.0, 8.0, 2.0].into_dyn());
+        let y = x.min_val();
+        y.backward()?;
+        let g = x.grad_data().unwrap();
+        assert!((g[[0]] - 0.0).abs() < 1e-5);
+        assert!((g[[1]] - 0.5).abs() < 1e-5);
+        assert!((g[[2]] - 0.0).abs() < 1e-5);
+        assert!((g[[3]] - 0.5).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_grad_max_val() -> Result<(), GradientError> {
+        let x = gpu_array(array![1.0_f32, 7.0, 3.0].into_dyn());
+        let y = x.max_val();
+        y.backward()?;
+        let g = x.grad_data().unwrap();
+        assert!((g[[0]] - 0.0).abs() < 1e-5);
+        assert!((g[[1]] - 1.0).abs() < 1e-5);
+        assert!((g[[2]] - 0.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    // -- Least-squares (integration test) ----------------------------------
+
+    #[test]
+    fn test_least_squares() -> Result<(), GradientError> {
+        let xs = gpu_array(array![1.0_f32, 2.0, 3.0, 4.0].into_dyn()).no_grad();
+        let ys = gpu_array(array![3.0_f32, 5.0, 7.0, 9.0].into_dyn()).no_grad();
+        let w = gpu_scalar(0.0);
+        let b = gpu_scalar(0.0);
+
+        let pred = &w * &xs + &b;
+        let diff = pred - &ys;
+        let loss = diff.pow(2.0).mean();
+
+        let (dw, db) = loss.gradients((&w, &b))?;
+        let dw = dw.unwrap().as_scalar();
+        let db = db.unwrap().as_scalar();
+
+        assert!((dw - (-35.0)).abs() < 1e-2, "dw = {dw}");
+        assert!((db - (-12.0)).abs() < 1e-2, "db = {db}");
+        Ok(())
+    }
+}
