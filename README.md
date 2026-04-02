@@ -1,9 +1,12 @@
 # crabograd
 
-A lightweight reverse-mode automatic differentiation library built on
-[`ndarray`](https://crates.io/crates/ndarray). It supports **higher-order derivatives** out of the box —
-gradients are themselves nodes on the computation graph, so you can call
-`.backward()` repeatedly for second (or higher) order differentiation.
+A lightweight reverse-mode automatic differentiation library with a
+pluggable backend system. It supports **higher-order derivatives** out of
+the box — gradients are themselves nodes on the computation graph, so you
+can call `.backward()` repeatedly for second (or higher) order
+differentiation. Ships with a CPU backend
+([`ndarray`](https://crates.io/crates/ndarray)) and an optional GPU backend
+powered by [CubeCL](https://github.com/tracel-ai/cubecl).
 
 ## Features
 
@@ -20,6 +23,11 @@ gradients are themselves nodes on the computation graph, so you can call
   exclude constants/data from the gradient tape.
 * **Ergonomic gradient access** — `gradients` computes
   and extracts derivatives for one or more parameters in a single call.
+* **GPU acceleration** — optional CubeCL backend runs ops on Metal,
+  Vulkan, WebGPU, or CUDA. Enable with the `gpu-wgpu` or `gpu-cuda`
+  feature.
+* **Extensible backends** — computation is abstracted behind a `Backend`
+  trait, so you can plug in your own runtime.
 
 ## Quick start
 
@@ -98,3 +106,41 @@ fn main() -> Result<(), GradientError> {
     Ok(())
 }
 ```
+
+## GPU acceleration
+
+crabograd supports GPU-accelerated evaluation via
+[CubeCL](https://github.com/tracel-ai/cubecl). All element-wise ops,
+reductions, and backward helpers run as GPU kernels with shared-memory tree
+reductions for `sum`, `min`, and `max`.
+
+Enable it with a Cargo feature flag:
+
+```toml
+# Metal / Vulkan / WebGPU (via wgpu)
+crabograd = { version = "0.1", features = ["gpu-wgpu"] }
+
+# Native NVIDIA CUDA
+crabograd = { version = "0.1", features = ["gpu-cuda"] }
+```
+
+Then create a GPU-backed `Value`:
+
+```rust,ignore
+use crabograd::cubecl_backend::WgpuBackend;
+use crabograd::Value;
+
+let backend = WgpuBackend::init_default();
+let x = Value::scalar_on(&backend, 3.0_f32);
+let y = x.pow(2.0) + x.exp();
+```
+
+### Extensible backend system
+
+Computation in crabograd is abstracted behind a `Backend` trait that defines
+array storage, element-wise ops, reductions, and backward helpers. The default
+`NdarrayBackend` runs on the CPU with `ndarray`; `CubeclBackend` adds GPU
+support. You can implement `Backend` for your own type to target other runtimes
+(e.g. a distributed backend, a TPU runtime, or a custom FPGA accelerator) —
+the autodiff engine, graph, and higher-order derivative machinery all work
+unchanged.
