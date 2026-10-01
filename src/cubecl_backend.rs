@@ -160,7 +160,7 @@ fn div_k<F: Float>(a: &Array<F>, b: &Array<F>, out: &mut Array<F>) {
 #[cube(launch)]
 fn neg_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        out[ABSOLUTE_POS] = F::new(0.0) - a[ABSOLUTE_POS];
+        out[ABSOLUTE_POS] = F::new(0.0_f32) - a[ABSOLUTE_POS];
     }
 }
 
@@ -181,7 +181,7 @@ fn ln_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
 #[cube(launch)]
 fn relu_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        let zero = F::new(0.0);
+        let zero = F::new(0.0_f32);
         let v = a[ABSOLUTE_POS];
         out[ABSOLUTE_POS] = select(v > zero, v, zero);
     }
@@ -190,17 +190,17 @@ fn relu_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
 #[cube(launch)]
 fn sigmoid_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        let one = F::new(1.0);
+        let one = F::new(1.0_f32);
         let x = a[ABSOLUTE_POS];
-        out[ABSOLUTE_POS] = one / (one + (F::new(0.0) - x).exp());
+        out[ABSOLUTE_POS] = one / (one + (F::new(0.0_f32) - x).exp());
     }
 }
 
 #[cube(launch)]
 fn tanh_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        let one = F::new(1.0);
-        let two = F::new(2.0);
+        let one = F::new(1.0_f32);
+        let two = F::new(2.0_f32);
         let x = a[ABSOLUTE_POS];
         let e2x = (x * two).exp();
         out[ABSOLUTE_POS] = (e2x - one) / (e2x + one);
@@ -221,8 +221,8 @@ fn pow_k<F: Float>(a: &Array<F>, exp: &Array<F>, out: &mut Array<F>) {
 #[cube(launch)]
 fn relu_mask_k<F: Float>(a: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        let zero = F::new(0.0);
-        let one = F::new(1.0);
+        let zero = F::new(0.0_f32);
+        let one = F::new(1.0_f32);
         out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] > zero, one, zero);
     }
 }
@@ -246,7 +246,7 @@ fn reduce_sum_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
 
     // Grid-stride accumulation into thread-local register.
     let total_threads = CUBE_DIM as usize * CUBE_COUNT;
-    let mut acc = F::new(0.0);
+    let mut acc = F::new(0.0_f32);
     let mut i = ABSOLUTE_POS;
     while i < input.len() {
         acc = acc + input[i];
@@ -349,7 +349,7 @@ fn reduce_max_k<F: Float>(input: &Array<F>, out: &mut Array<F>, #[comptime] wg: 
 #[cube(launch)]
 fn min_mask_k<F: Float>(a: &Array<F>, target: &Array<F>, inv_count: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        let zero = F::new(0.0);
+        let zero = F::new(0.0_f32);
         out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] == target[0], inv_count[0], zero);
     }
 }
@@ -358,7 +358,7 @@ fn min_mask_k<F: Float>(a: &Array<F>, target: &Array<F>, inv_count: &Array<F>, o
 #[cube(launch)]
 fn max_mask_k<F: Float>(a: &Array<F>, target: &Array<F>, inv_count: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        let zero = F::new(0.0);
+        let zero = F::new(0.0_f32);
         out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] == target[0], inv_count[0], zero);
     }
 }
@@ -368,7 +368,7 @@ fn max_mask_k<F: Float>(a: &Array<F>, target: &Array<F>, inv_count: &Array<F>, o
 #[cube(launch)]
 fn count_eq_k<F: Float>(a: &Array<F>, target: &Array<F>, out: &mut Array<F>) {
     if ABSOLUTE_POS < a.len() {
-        out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] == target[0], F::new(1.0), F::new(0.0));
+        out[ABSOLUTE_POS] = select(a[ABSOLUTE_POS] == target[0], F::new(1.0_f32), F::new(0.0_f32));
     }
 }
 
